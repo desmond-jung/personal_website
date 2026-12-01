@@ -1,0 +1,89 @@
+:root {
+  --bg: #0b0c0e;
+  --ink: #f2f4f7;
+  --ink-soft: rgba(242, 244, 247, 0.72);
+  --pill: rgba(10, 11, 13, 0.62);
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: "Inter Tight", system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+#stage {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  display: block;
+  touch-action: none;          /* let the piece be dragged on touch screens */
+}
+
+/* ---------- loader ---------- */
+#loader {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  transition: opacity 0.4s ease;
+}
+#loader.done { opacity: 0; pointer-events: none; }
+.loader-dot {
+  width: 10px; height: 10px; border-radius: 50%;
+  background: var(--ink-soft);
+  animation: pulse 1s ease-in-out infinite;
+}
+@keyframes pulse { 50% { transform: scale(1.8); opacity: 0.3; } }
+
+/* ---------- hint + back button ---------- */
+#hint, #back {
+  position: fixed;
+  left: 50%;
+  transform: translate(-50%, 12px);
+  margin: 0;
+  padding: 10px 18px;
+  border-radius: 999px;
+  background: var(--pill);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: var(--ink);
+  font: 500 0.95rem/1.2 "Inter Tight", system-ui, sans-serif;
+  width: max-content;
+  max-width: calc(100vw - 32px);
+  text-align: center;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.5s ease, transform 0.5s cubic-bezier(.2,.8,.2,1);
+}
+#hint { top: clamp(16px, 4vh, 40px); transform: translate(-50%, -12px); }
+#back { bottom: clamp(16px, 5vh, 48px); }
+#hint.show, #back.show { opacity: 1; transform: translate(-50%, 0); }
+#back { border: 0; cursor: pointer; }
+#back.show { pointer-events: auto; }
+#back:hover { background: rgba(10, 11, 13, 0.8); }
+#back:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+
+/* ---------- model credit (CC BY 4.0) ---------- */
+.credit {
+  position: fixed;
+  right: 12px;
+  bottom: 8px;
+  margin: 0;
+  max-width: calc(100vw - 24px);
+  font-size: 0.68rem;
+  color: rgba(242, 244, 247, 0.5);
+  text-align: right;
+}
+.credit a { color: inherit; }
+.credit a:hover { color: var(--ink); }
+
+.sr-only {
+  position: absolute; width: 1px; height: 1px; overflow: hidden;
+  clip: rect(0 0 0 0); white-space: nowrap;
+}

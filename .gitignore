@@ -1,0 +1,10 @@
+# Blender autosave/backup and logs
+*.blend1
+*.log
+# local copy of the Blender MCP add-on (tooling, not part of the site)
+blender-mcp/
+# OS / editor
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
