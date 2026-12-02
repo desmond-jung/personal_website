@@ -1,0 +1,211 @@
+import * as THREE from 'three';
+import { DOT_VERT, DOT_FRAG, trackPixels } from './cloud.js';
+import { createCraft } from './craft.js';
+
+/* The details page. The company's name lifts off the laptop's screen and grows into the page's
+   top-left corner while the desk disappears; its story and a slowly turning figure follow. */
+
+const COUNT = 9600;
+const TAU = Math.PI * 2;
+
+/* One abstract figure per company, picked by `visual` in content.js. Each returns a point, about one
+   unit across, for index i of n. */
+const FIGURES = {
+  // nested gimbal rings
+  gyro(i, n) {
+    const ring = i % 3, R = 1.08 - ring * 0.29, lane = Math.floor(i / 3) % 8, per = Math.ceil(n / 24);
+    const a = Math.floor(i / 24) / per * TAU, h = (lane / 7 - 0.5) * 0.17;
+    const p = new THREE.Vector3(Math.cos(a) * R, h, Math.sin(a) * R);
+    return p.applyEuler(new THREE.Euler([0.35, 1.45, 0.8][ring], 0, [0.2, 0.5, -1.1][ring]));
+  },
+  // stacked discs
+  stack(i, n) {
+    const disc = i % 5, j = Math.floor(i / 5), m = Math.floor(n / 5), y = (disc - 2) * 0.4;
+    if (j < m * 0.5) { const lane = j % 8, a = Math.floor(j / 8) / (m / 16) * TAU; return new THREE.Vector3(Math.cos(a) * 0.86, y + (lane / 7 - 0.5) * 0.2, Math.sin(a) * 0.86); }
+    const q = (j - m * 0.5) / (m * 0.5), ring = 1 + Math.floor(q * 7), a = (q * 7 % 1) * TAU;
+    return new THREE.Vector3(Math.cos(a) * 0.86 * ring / 8, y + 0.1, Math.sin(a) * 0.86 * ring / 8);
+  },
+  // ripples spreading from a centre
+  signal(i, n) {
+    const rings = 34, ring = Math.floor(Math.sqrt((i + 0.5) / n) * rings) + 1, a = i * 2.399963;
+    return new THREE.Vector3(Math.cos(a) * 1.25 * ring / rings, 0, Math.sin(a) * 1.25 * ring / rings);
+  },
+  // a globe of meridians and parallels
+  globe(i, n) {
+    const lines = 26, line = i % lines, s = Math.floor(i / lines) / Math.floor(n / lines);
+    if (line < 12) { const a = line / 12 * Math.PI, b = s * TAU; return new THREE.Vector3(Math.cos(b) * Math.cos(a), Math.sin(b), Math.cos(b) * Math.sin(a)); }
+    const lat = (line - 11) / 15 * Math.PI - Math.PI / 2, b = s * TAU;
+    return new THREE.Vector3(Math.cos(lat) * Math.cos(b), Math.sin(lat), Math.cos(lat) * Math.sin(b));
+  },
+  // ridgelines of a landscape
+  terrain(i, n) {
+    const rows = 40, row = i % rows, x = Math.floor(i / rows) / Math.floor(n / rows) * 2 - 1, z = row / (rows - 1) * 2 - 1;
+    const hill = Math.exp(-2.6 * (x * x + z * z * 0.8));
+    const y = hill * (0.62 + 0.3 * Math.sin(x * 9 + z * 3) * Math.cos(z * 7 - x * 2) + 0.12 * Math.sin(x * 23 + row)) + 0.03 * Math.sin(x * 14 + z * 9);
+    return new THREE.Vector3(x * 1.25, y - 0.2, z * 1.1);
+  },
+};
+const TILT = { gyro: 0.25, stack: 0.42, signal: 0.62, globe: 0.3, terrain: 0.5 };
+
+export function createDetail(renderer, { reduceMotion = false, onBack } = {}) {
+  const page = document.getElementById('detail');
+  const title = page.querySelector('h2'), story = page.querySelector('.detail-story');
+  page.querySelector('.detail-back').addEventListener('click', () => onBack?.());
+
+  /* ---------- the figure ---------- */
+  const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(30, 1, 0.1, 50);
+  cam.position.z = 6;
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(COUNT * 3), 3));
+  geo.setAttribute('aRand', new THREE.BufferAttribute(Float32Array.from({ length: COUNT }, Math.random), 1));
+  const mat = new THREE.ShaderMaterial({
+    uniforms: { uPixels: { value: 500 }, uTime: { value: 0 }, uForm: { value: 0 }, uWave: { value: 0 }, uTilt: { value: 0.3 }, uDot: { value: 0.013 }, uDim: { value: 1 } },
+    vertexShader: `${DOT_VERT}
+      attribute float aRand;
+      uniform float uTime, uForm, uWave, uTilt, uDot, uDim;
+      mat2 rot(float a) { float c = cos(a), s = sin(a); return mat2(c, s, -s, c); }
+      void main() {
+        vec3 p = position;
+        float r = length(p.xz);
+        p.y += uWave * 0.17 * sin(r * 11.0 - uTime * 1.6) * smoothstep(1.35, 0.1, r);
+        p *= 1.0 + 0.02 * sin(uTime * 0.8 + p.y * 3.0);
+        // gathers out of loose dust
+        float k = clamp(uForm * 1.6 - aRand * 0.6, 0.0, 1.0); k = 1.0 - pow(1.0 - k, 3.0);
+        float a = aRand * 211.0;
+        p = mix(vec3(cos(a), sin(a * 1.7), sin(a)) * (1.4 + fract(a) * 1.3), p, k);
+        p.xz = rot(uTime * 0.14 + (1.0 - k) * 1.5) * p.xz;
+        p.yz = rot(uTilt) * p.yz;
+        float front = smoothstep(-1.2, 1.2, p.z);
+        vec3 color = mix(mix(vec3(0.10, 0.13, 0.19), vec3(0.86, 0.9, 0.96), front * front), vec3(0.03, 0.15, 1.0), step(aRand, 0.12) * 0.9);
+        dot3(modelViewMatrix * vec4(p, 1.0), uDot * (0.6 + 0.7 * front), color, k * uDim * (0.2 + 0.8 * front));
+      }`,
+    fragmentShader: DOT_FRAG,
+    transparent: true, depthWrite: false,
+  });
+  const figure = new THREE.Points(geo, mat);
+  figure.frustumCulled = false;
+  trackPixels(figure);
+  scene.add(figure);
+  let form = 0, formTo = 0;
+
+  /* ---------- the aircraft (visual: 'craft') ---------- */
+  // It has its own canvas between the title and the story; the haze behind it is drawn on the main one.
+  const haze = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
+    uniforms: { uTime: mat.uniforms.uTime, uOn: { value: 0 }, uAspect: { value: 1 } },
+    vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+    fragmentShader: `
+      varying vec2 vUv; uniform float uTime, uOn, uAspect;
+      float h(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+      float n(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), f.x), f.y); }
+      float fbm(vec2 p) { float a = 0.5, s = 0.0; for (int i = 0; i < 5; i++) { s += a * n(p); p = mat2(1.6, 1.2, -1.2, 1.6) * p + 3.1; a *= 0.5; } return s; }
+      void main() {
+        vec2 p = vec2(vUv.x * uAspect, vUv.y) * 1.7;
+        vec2 drift = vec2(uTime * 0.035, uTime * 0.018);                        // streaming back from the nose
+        float smoke = fbm(p - drift + 1.3 * fbm(p * 0.8 - drift * 0.6));
+        smoke = smoothstep(0.32, 0.95, smoke);
+        vec2 c = (vUv - vec2(0.7, 0.6)) * vec2(1.0, 0.85);
+        float lit = exp(-dot(c, c) * 5.5);
+        float beam = exp(-pow((vUv.x - 0.82 + (1.0 - vUv.y) * 0.42) * 5.0, 2.0)) * vUv.y;   // a shaft of light from above
+        vec3 col = vec3(0.16, 0.19, 0.25) * lit * (0.22 + smoke) + vec3(0.12, 0.15, 0.22) * beam * (0.15 + 0.7 * smoke);
+        col += vec3(0.02, 0.05, 0.16) * lit * smoke;
+        gl_FragColor = vec4(vec3(0.0274, 0.0314, 0.0392) + col * uOn + (h(gl_FragCoord.xy) - 0.5) / 160.0, uOn);
+      }`,
+    transparent: true, depthTest: false, depthWrite: false,
+  }));
+  haze.frustumCulled = false; haze.renderOrder = -1; haze.visible = false;
+  scene.add(haze);
+  let craft = null, flying = false;
+  function prepare() {
+    if (craft !== null) return;
+    const c = document.createElement('canvas');
+    c.className = 'detail-craft'; c.setAttribute('aria-hidden', 'true');
+    title.after(c);
+    try { craft = createCraft(c, { reduceMotion }); craft.resize(innerWidth, innerHeight); craft.warm(); } catch (e) { console.warn('aircraft unavailable', e); c.remove(); craft = false; }
+  }
+
+  function setFigure(name) {
+    const make = FIGURES[name] || FIGURES.globe, pos = geo.attributes.position;
+    for (let i = 0; i < COUNT; i++) { const p = make(i, COUNT); pos.setXYZ(i, p.x, p.y, p.z); }
+    pos.needsUpdate = true;
+    mat.uniforms.uWave.value = name === 'signal' ? 1 : 0;
+    mat.uniforms.uTilt.value = TILT[name] ?? 0.3;
+  }
+
+  /* ---------- the page ---------- */
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
+  function fill(item) {
+    title.textContent = item.title;
+    story.replaceChildren(...item.roles.map((role, i) => {
+      const s = el('section', 'role');
+      s.style.setProperty('--i', i);
+      s.append(el('h3', '', role.title));
+      if (role.meta) s.append(el('p', 'role-meta', role.meta));
+      if (!role.body) s.append(el('p', 'role-soon', 'Details coming soon.'));
+      else {
+        let list = null;
+        for (const p of role.body) {
+          if (p.startsWith('• ')) { if (!list) s.append(list = el('ul')); list.append(el('li', '', p.slice(2))); } else { list = null; s.append(el('p', '', p)); }
+        }
+      }
+      return s;
+    }));
+  }
+
+  /** The transform that puts the page's title exactly over the one on the laptop: baseline start (x, y), font size. */
+  function over(src) {
+    const r = title.getBoundingClientRect(), size = parseFloat(getComputedStyle(title).fontSize), s = src.size / size;
+    const g = document.createElement('canvas').getContext('2d');
+    g.font = `600 100px "Inter Tight", sans-serif`;
+    const m = g.measureText('H'), A = m.fontBoundingBoxAscent / 100, D = m.fontBoundingBoxDescent / 100;
+    const baseline = r.height / 2 + (A - D) / 2 * size;         // one line, centred in its line box
+    return `translate(${src.x - r.left}px, ${src.y - baseline * s - r.top}px) scale(${s})`;
+  }
+  const move = (frames, dur) => title.animate(frames, { duration: reduceMotion ? 1 : dur, easing: 'cubic-bezier(.65,0,.15,1)', fill: 'both' });
+  let flight = null;
+
+  return {
+    /** Build the aircraft ahead of time, so opening its page doesn't stutter. */
+    prepare,
+    open(item, src) {
+      if (item.visual === 'craft') prepare();
+      flying = item.visual === 'craft' && !!craft;
+      page.classList.toggle('has-craft', flying);
+      fill(item); setFigure(item.visual === 'craft' ? 'gyro' : item.visual);
+      figure.visible = !flying; haze.visible = flying;
+      page.hidden = false; page.scrollTop = 0;
+      page.classList.remove('leaving');
+      flight?.cancel();
+      flight = move([{ transform: over(src) }, { transform: 'none' }], 1000);
+      form = reduceMotion ? 1 : 0; formTo = 1;
+      if (flying) craft.show();
+      requestAnimationFrame(() => page.classList.add('open'));
+      page.focus({ preventScroll: true });
+    },
+    close(src, done) {
+      page.classList.remove('open'); page.classList.add('leaving');
+      formTo = 0;
+      if (flying) craft.hide();
+      flight?.cancel();
+      flight = move([{ transform: 'none' }, { transform: over(src) }], 850);
+      flight.finished.then(() => { done?.(); page.hidden = true; page.classList.remove('leaving'); flight?.cancel(); flight = null; }, () => {});
+    },
+    resize(w, h) {
+      cam.aspect = w / h; cam.updateProjectionMatrix();
+      const wide = w >= 900, halfH = 6 * Math.tan(THREE.MathUtils.degToRad(15)), halfW = halfH * cam.aspect;
+      // beside the story when there's room, otherwise faintly behind it
+      figure.position.set(wide ? halfW * 0.46 : 0, wide ? -0.05 : -halfH * 0.35, 0);
+      figure.scale.setScalar(wide ? Math.min(halfH * 0.66, halfW * 0.4) : halfW * 0.8);
+      haze.material.uniforms.uAspect.value = cam.aspect;
+      if (craft) craft.resize(w, h);
+      mat.uniforms.uDim.value = wide ? 1 : 0.13;
+    },
+    update(dt) {
+      form = reduceMotion ? formTo : form + Math.sign(formTo - form) * Math.min(Math.abs(formTo - form), dt / (formTo ? 1.9 : 0.6));
+      mat.uniforms.uForm.value = form;
+      haze.material.uniforms.uOn.value = form * form * (3 - 2 * form);
+      if (flying) craft.update(dt);
+      if (!reduceMotion) mat.uniforms.uTime.value += dt;
+    },
+    render() { if (form > 0.001) { renderer.clearDepth(); renderer.render(scene, cam); if (flying) craft.render(); } },
+  };
+}
