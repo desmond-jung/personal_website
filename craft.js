@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { MeshSurfaceSampler } from 'three/addons/math/MeshSurfaceSampler.js';
-import { DOT_VERT, DOT_FRAG, trackPixels } from './cloud.js';
+import { buildFury, BASE_R, HOVER } from './fury.js';
 
-/* The aircraft on the Anduril page: an original model built here in code, after photos of Roadrunner.
-   It's drawn on its own see-through canvas so it can pass in front of the page's title.
+/* The aircraft on the Anduril page. This file has Roadrunner, an original model built here in code after photos,
+   and the stage both aircraft share; the other one, Fury, is in fury.js. They're drawn on their own see-through
+   canvas so they can pass in front of the page's title.
    Model space: nose towards +z, span along x, top towards +y, about ten units long. */
 
 const { smoothstep, lerp, clamp } = THREE.MathUtils;
@@ -30,15 +30,15 @@ function curve(pairs) {
 /* ---------- the blended body and wings ---------- */
 const Z0 = 1.75, Z1 = -4.42;
 const halfSpan = curve([[1.75, 0.66], [1.3, 0.72], [1.1, 0.95], [0.9, 1.25], [0.6, 1.4], [0.25, 1.6], [-0.2, 1.98], [-0.8, 2.48], [-1.6, 2.96], [-2.3, 3.26], [-3.0, 3.42], [-3.4, 3.44], [-4.42, 3.44]]);
-const bodyWide = curve([[1.75, 0.63], [1.2, 0.7], [0, 1.0], [-1.5, 1.12], [-3, 1.1], [-4.42, 0.95]]);
-const bodyHigh = curve([[1.75, 0.62], [1.2, 0.65], [0, 0.8], [-1.5, 0.82], [-3, 0.7], [-4.42, 0.5]]);
+const bodyWide = curve([[1.75, 0.54], [1.42, 0.57], [1.2, 0.68], [0, 1.0], [-1.5, 1.12], [-3, 1.1], [-4.42, 0.95]]);
+const bodyHigh = curve([[1.75, 0.54], [1.42, 0.57], [1.2, 0.65], [0, 0.8], [-1.5, 0.82], [-3, 0.7], [-4.42, 0.5]]);
 const podAt = curve([[1.2, 1.1], [0, 1.1], [-2, 0.98], [-4.42, 0.7]]);
 const podHigh = curve([[1.2, 0.1], [0.9, 0.3], [0.4, 0.37], [-1, 0.4], [-3, 0.36], [-4.42, 0.3]]);
 const bump = (d, sharp) => d >= 1 ? 0 : Math.pow(1 - Math.pow(d, 2.2), sharp);
 function height(x, z, s) {
   const ax = Math.abs(x);
   const body = bodyHigh(z) * bump(ax / bodyWide(z), 0.62);
-  const pod = podHigh(z) * bump(Math.abs(ax - podAt(z)) / 0.42, 0.75);
+  const pod = podHigh(z) * bump(Math.abs(ax - podAt(z)) / 0.42, 0.75) * Math.sqrt(Math.max(0, 1 - Math.pow(ax / s, 10)));
   const thick = lerp(0.13, 0.07, smoothstep(-z, 2, 4.4)) * smoothstep(-z, -1.3, -0.6);
   const wing = thick * Math.sqrt(Math.max(0, 1 - Math.pow(ax / s, 5)));
   return Math.pow(Math.pow(body, 4) + Math.pow(pod, 4) + Math.pow(wing, 4), 0.25);
@@ -51,7 +51,7 @@ function bodyGeometry(side) {
     for (let i = 0; i <= NX; i++) {
       const t = i / NX * 2 - 1, x = s * Math.sin(t * Math.PI / 2 * 0.999);
       pos.push(x, side * height(x, z, s), z);
-      uv.push((x + PLAN.x) / (2 * PLAN.x), (z - PLAN.z1) / (PLAN.z0 - PLAN.z1));
+      uv.push((side * -x + PLAN.x) / (2 * PLAN.x), (z - PLAN.z1) / (PLAN.z0 - PLAN.z1));
     }
   }
   const w = NX + 1;
@@ -159,66 +159,100 @@ function markings(size, top, mode) {
       along(m * 0.72, -1.2, 0, () => { g.beginPath(); g.arc(0, 0, 0.075 * K, 0, 7); g.fill(); g.fillStyle = '#0c0d0f'; g.beginPath(); g.arc(0, 0, 0.025 * K, 0, 7); g.fill(); g.fillStyle = WHITE; });
     }
     along(-0.2, -2.75, Math.PI / 2, () => { g.globalAlpha = 0.8; g.font = `400 ${0.2 * K}px "JetBrains Mono", monospace`; g.fillText('DANGER', 0, 0); g.fillText('JET-BLAST', 0, 0.24 * K); });
-  }, ink => ink);
+  }, mode === 'color');
 }
 
-/** The lights: long softboxes in a black room, seen only as reflections. */
-function studio(renderer) {
+// Nose up, to the right and a little towards the viewer, its back turned to us and rolled slightly.
+const NOSE = new THREE.Vector3(0.74, 0.62, 0.27).normalize();
+const UP = new THREE.Vector3(0, 0, 1).addScaledVector(NOSE, -NOSE.z).normalize().applyAxisAngle(NOSE, 0.36);
+
+/** The lights: softboxes in a black room, seen only as reflections. */
+function studio(renderer, light) {
   const s = new THREE.Scene(), pm = new THREE.PMREMGenerator(renderer);
   const glow = canvasTexture(128, 128, (g, w, h) => {         // brightest along the middle, like a real softbox
     const d = g.createImageData(w, h);
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const u = Math.abs(x / 63.5 - 1), v = Math.abs(y / 63.5 - 1); d.data.set([255, 255, 255].map(() => 255 * Math.pow(1 - u * u, 1.3) * Math.pow(1 - v ** 4, 1.5)).concat(255), (y * w + x) * 4); }
     g.putImageData(d, 0, 0);
   });
-  const box = (w, h, pos, power, color = 0xffffff) => {
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: glow, color: new THREE.Color(color).multiplyScalar(power), side: THREE.DoubleSide }));
-    m.position.set(...pos); m.lookAt(0, 0, 0); s.add(m);
-  };
-  box(3, 18, [3.5, 10, -3], 6.2, 0xe8f0ff);          // overhead strip
-  box(2, 14, [-11, 4, 1], 13, 0xdfe9ff);          // cool edge from the left
-  box(1.8, 11, [11, 1, -3], 15, 0x9db8ff);           // blue edge from the right
-  box(9, 1.0, [0, -9, 5], 1.4, 0xfff0dc);           // a little warmth from below
-  box(5, 3, [-5, 7, 9], 1.6);                       // just enough to read the front
+  light((w, long, at, along, power, color) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, long), new THREE.MeshBasicMaterial({ map: glow, color: new THREE.Color(color).multiplyScalar(power), side: THREE.DoubleSide }));
+    m.position.copy(at); m.up.copy(along); m.lookAt(0, 0, 0); s.add(m);
+  });
   s.add(new THREE.Mesh(new THREE.SphereGeometry(30), new THREE.MeshBasicMaterial({ color: 0x050608, side: THREE.BackSide })));
   const t = pm.fromScene(s, 0.012).texture;
   pm.dispose();
   return t;
 }
+/** Roadrunner holds still, so each light is placed by where its highlight should run: `turn` is how far around
+    the body from its spine, negative towards the upper left. */
+function roadLights(box) {
+  const eye = new THREE.Vector3(0, 0, 1);
+  const strip = (turn, w, long, power, color, lean = 0) => {
+    const n = UP.clone().applyAxisAngle(NOSE, -turn).addScaledVector(NOSE, lean).normalize();
+    box(w, long, n.clone().multiplyScalar(2 * n.dot(eye)).sub(eye).multiplyScalar(10), NOSE, power, color);
+  };
+  strip(-0.62, 3.2, 17, 8, 0xeaf1ff);               // the long highlight along the upper left
+  strip(0.95, 2.4, 15, 7, 0x8fb0ff);                // a blue edge on the lower right
+  strip(-1.2, 1.6, 12, 5, 0xdfe9ff);                // a thin outline on the far side
+  strip(0.0, 9, 11, 0.75, 0xc9d6ee, 0.12);          // a dim sheet, enough to read the wings and the weave
+}
+/** Fury turns, so its lights are simply hung around it and the highlights travel over the body. */
+function furyLights(box) {
+  const at = (x, y, z) => new THREE.Vector3(x, y, z), X = at(1, 0, 0), Y = at(0, 1, 0);
+  box(3, 18, at(1, 9.5, -3), X, 6.5, 0xeaf1ff);     // a long bar overhead
+  box(12, 9, at(-5, 8, 6), X, 1.5, 0xd5dff2);       // a dim sheet from the front left
+  box(6, 20, at(-1, 1.6, 12), X, 1.25, 0xc8d3e8);   // a low, wide one in front, so the sides and their panel lines read
+  box(2.2, 9, at(11, 2.5, -2), Y, 7, 0x8fb0ff);     // blue from the right
+  box(1.8, 9, at(-10, 2, -5), Y, 5, 0xdfe9ff);      // a thin edge from behind
+}
 
 /* ---------- the whole thing ---------- */
 export function createCraft(canvas, { reduceMotion = false } = {}) {
   const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.0;
   const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(32, 1, 0.1, 80);
-  scene.environment = studio(renderer);
-  const shared = { uShow: { value: 0 }, uTime: { value: 0 } };
+  scene.environment = studio(renderer, roadLights);
 
-  /** Every surface appears from the nose back, with a thin blue edge where it's still forming, and sinks into the dark towards the tail. */
-  function mat(opts, extra = '', paintedOn = false) {
-    const m = new THREE.MeshPhysicalMaterial(opts);
+  // How much of a surface shows. Roadrunner dissolves into the page towards its tail, wing tips and outline, so it emerges
+  // from the dark; Fury turns, so whatever is furthest back or to the left sinks away instead.
+  const OUTLINE = 'smoothstep(0.02, 0.5, abs(dot(normalize(vNormal), normalize(vViewPosition))))';
+  const ROAD_FADE = `
+    float wisp = n3(vAt * 1.1) * 0.65 + n3(vAt * 2.7) * 0.35 - 0.5;
+    float fade = smoothstep(-4.9, -0.2, vAt.z + wisp * 2.2);
+    fade *= 1.0 - 0.9 * smoothstep(1.7, 3.6, abs(vAt.x) + wisp * 1.1);
+    fade *= mix(0.12, 1.0, ${OUTLINE});`;
+  const FURY_FADE = `
+    vec3 at = (vWorld - uMid) / uSize;
+    float wisp = n3(at * 0.7 + 7.0) - 0.5;
+    float fade = 1.0 - 0.88 * smoothstep(0.5, 5.0, dot(at, normalize(vec3(-0.6, 0.0, -0.8))) + wisp * 1.6);
+    fade *= mix(0.3, 1.0, ${OUTLINE});`;
+  // Everything also sinks further into the dark under the words on the left: x is where that starts, y where it ends, in pixels.
+  const where = { uMid: { value: new THREE.Vector3() }, uSize: { value: 1 }, uWords: { value: new THREE.Vector2(-2, -1) } };
+  function mat(opts, extra = '', paintedOn = false, fade = ROAD_FADE) {
+    const m = new THREE.MeshPhysicalMaterial({ ...opts, blending: THREE.NoBlending });
+    m.customProgramCacheKey = () => extra + paintedOn + fade;   // these shaders differ only in what's spliced in below
     m.onBeforeCompile = sh => {
-      Object.assign(sh.uniforms, shared);
-      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vAt; attribute vec3 aAt;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvAt = aAt;');
+      Object.assign(sh.uniforms, where);
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vAt, vWorld; attribute vec3 aAt;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvAt = aAt; vWorld = (modelMatrix * vec4(position, 1.0)).xyz;');
       if (paintedOn) sh.fragmentShader = sh.fragmentShader.replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
         float painted = smoothstep(0.05, 0.22, max(diffuseColor.r, diffuseColor.g));   // markings are paint, not bare carbon
         metalnessFactor *= 1.0 - painted; roughnessFactor = mix(roughnessFactor, 0.5, painted);`);
       sh.fragmentShader = sh.fragmentShader
         .replace('#include <common>', `#include <common>
-          varying vec3 vAt; uniform float uShow;
+          varying vec3 vAt, vWorld; uniform vec3 uMid; uniform float uSize; uniform vec2 uWords;
           float h3(vec3 p) { p = fract(p * 0.3183 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
           float n3(vec3 x) { vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
             return mix(mix(mix(h3(i), h3(i + vec3(1,0,0)), f.x), mix(h3(i + vec3(0,1,0)), h3(i + vec3(1,1,0)), f.x), f.y),
                        mix(mix(h3(i + vec3(0,0,1)), h3(i + vec3(1,0,1)), f.x), mix(h3(i + vec3(0,1,1)), h3(i + vec3(1,1,1)), f.x), f.y), f.z); }`)
-        .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
-          float made = uShow * 12.6 - (5.0 - vAt.z) - n3(vAt * 5.0) * 1.3 - n3(vAt * 21.0) * 0.5;
-          if (made < 0.0) discard;`)
         .replace('#include <opaque_fragment>', `
           ${extra}
-          outgoingLight *= mix(0.3, 1.0, smoothstep(-5.0, 0.5, vAt.z));
-          outgoingLight += vec3(0.05, 0.2, 1.0) * 3.0 * smoothstep(0.22, 0.0, made) * step(uShow, 0.999);
-          #include <opaque_fragment>`);
+          #include <opaque_fragment>`)
+        // this canvas lies over the page, so a see-through front surface (drawn unblended) shows the page and not the aircraft's insides
+        .replace('#include <dithering_fragment>', `
+          ${fade}
+          fade *= mix(0.22, 1.0, clamp((gl_FragCoord.x - uWords.x) / (uWords.y - uWords.x), 0.0, 1.0));
+          gl_FragColor = vec4(gl_FragColor.rgb * fade, fade);`);
     };
     return m;
   }
@@ -226,7 +260,7 @@ export function createCraft(canvas, { reduceMotion = false } = {}) {
   const tows = weave(), bodyTows = tows.clone(); bodyTows.repeat.set(44, 44); tows.repeat.set(28, 8);
   const carbon = { metalness: 0.55, roughness: 0.62, clearcoat: 1, clearcoatRoughness: 0.09 };
   const big = Math.min(3072, renderer.capabilities.maxTextureSize);
-  const skin = top => mat({ ...carbon, map: markings(big, top, 'color'), bumpMap: markings(2048, top, 'bump'), bumpScale: 2.2, roughnessMap: bodyTows }, `outgoingLight += painted * diffuseColor.rgb * 0.16;`, true);
+  const skin = top => mat({ ...carbon, map: markings(big, top, 'color'), bumpMap: markings(2048, top, 'bump'), bumpScale: 1.05, roughnessMap: bodyTows }, `outgoingLight += painted * diffuseColor.rgb * 0.16;`, true);
   const M = {
     top: skin(true), under: skin(false),
     tube: mat({ ...carbon, color: 0x0b0c0e, roughnessMap: tows }),
@@ -248,7 +282,7 @@ export function createCraft(canvas, { reduceMotion = false } = {}) {
     hot: mat({ color: 0x6a5a4c, metalness: 1, roughness: 0.34, side: THREE.DoubleSide }),
   };
   const craft = new THREE.Group(), parts = new Map();
-  const add = (m, g) => { const n = g.index ? g.toNonIndexed() : g; parts.has(m) ? parts.get(m).push(n) : parts.set(m, [n]); };
+  const add = (m, g) => { parts.has(m) ? parts.get(m).push(g) : parts.set(m, [g]); };
   const V = (x, y, z) => new THREE.Vector3(x, y, z);
   /** Something small sitting on the nose section, `a` around it (0 = top), facing outwards. */
   const onTube = (g, a, r, z) => g.translate(0, 0, r).rotateX(-Math.PI / 2).rotateZ(-a).translate(0, 0, z);
@@ -308,82 +342,97 @@ export function createCraft(canvas, { reduceMotion = false } = {}) {
     add(M.dull, tube);
   }
 
-  const solids = [];
-  for (const [m, list] of parts) {
-    for (const g of list) { for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(k)) g.deleteAttribute(k); }
+  /** Several pieces of one material as a single mesh. */
+  function merge(list, m) {
+    list = list.map(g => g.index ? g.toNonIndexed() : g);
+    for (const g of list) for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(k)) g.deleteAttribute(k);
     const g = mergeGeometries(list);
     g.setAttribute('aAt', g.attributes.position);
     const mesh = new THREE.Mesh(g, m); mesh.frustumCulled = false;
-    craft.add(mesh); solids.push(g);
+    return mesh;
   }
+  for (const [m, list] of parts) craft.add(merge(list, m));
 
-  /* dust that gathers into the aircraft's shape before its surfaces appear */
-  const DOTS = 15000, dotAt = new Float32Array(DOTS * 3), dotRand = new Float32Array(DOTS), p = new THREE.Vector3();
-  const bare = solids.map(g => { const b = new THREE.BufferGeometry(); b.setAttribute('position', g.attributes.position); return b; });
-  const sampler = new MeshSurfaceSampler(new THREE.Mesh(mergeGeometries(bare))).build();
-  for (let i = 0; i < DOTS; i++) { sampler.sample(p); p.toArray(dotAt, i * 3); dotRand[i] = Math.random(); }
-  const dotGeo = new THREE.BufferGeometry();
-  dotGeo.setAttribute('position', new THREE.BufferAttribute(dotAt, 3)); dotGeo.setAttribute('aRand', new THREE.BufferAttribute(dotRand, 1));
-  const dots = new THREE.Points(dotGeo, new THREE.ShaderMaterial({
-    uniforms: { uPixels: { value: 500 }, uGather: { value: 0 }, ...shared },
-    vertexShader: `${DOT_VERT}
-      attribute float aRand; uniform float uGather, uShow, uTime;
-      void main() {
-        float k = clamp(uGather * 1.6 - aRand * 0.6, 0.0, 1.0); k = 1.0 - pow(1.0 - k, 3.0);
-        float a = aRand * 211.0;
-        vec3 far = vec3(cos(a) * 4.0, sin(a * 1.7) * 3.0, sin(a) * 6.0) * (0.8 + fract(a) * 0.8);
-        // a few never settle and keep drifting past
-        float stray = step(aRand, 0.014);
-        far.z = mix(far.z, mod(far.z - uTime * (0.4 + fract(a * 3.0)), 16.0) - 9.0, stray);
-        vec3 p = mix(far, position, k * (1.0 - stray));
-        float covered = smoothstep(-0.4, 0.8, uShow * 12.6 - (5.0 - position.z) - 0.8);
-        vec3 color = mix(vec3(0.55, 0.62, 0.75), vec3(0.03, 0.15, 1.0), step(fract(aRand * 37.0), 0.16));
-        dot3(modelViewMatrix * vec4(p, 1.0), mix(0.026, 0.013, stray), color, mix(k * (1.0 - covered), min(1.0, uGather) * 0.3, stray));
-      }`,
-    fragmentShader: DOT_FRAG, transparent: true, depthWrite: false,
-  }));
-  dots.frustumCulled = false; trackPixels(dots);
-  craft.add(dots);
   const rig = new THREE.Group(); rig.add(craft); scene.add(rig);
 
-  /* ---------- motion ---------- */
-  let on = false, t = 0, wide = true;
-  const aim = { x: 0, y: 0 }, look = { x: 0, y: 0 };
-  window.addEventListener('pointermove', e => { aim.x = e.clientX / innerWidth * 2 - 1; aim.y = e.clientY / innerHeight * 2 - 1; });
+  /* ---------- pose ---------- */
+  craft.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(UP.clone().cross(NOSE), UP, NOSE));
 
-  const api = {
-    /** Draw once, unseen, so shaders and textures are ready. */
-    warm() { shared.uShow.value = 1; renderer.render(scene, cam); renderer.clear(); },
-    /** Start forming. */
-    show() { on = true; t = 0; canvas.style.opacity = 1; },
-    hide() { on = false; canvas.style.opacity = 0; },
-    resize(w, h) {
+  /* ---------- Fury and its platform ---------- */
+  const TILT = 0.33;                                           // seen from a little above
+  const fury = buildFury({ mat, curve, turned, canvasTexture, merge, envMap: studio(renderer, furyLights), fade: FURY_FADE, uWords: where.uWords });
+  const deck = new THREE.Group(), hover = new THREE.Group();   // the platform, and the aircraft above it
+  deck.add(fury.base); hover.add(fury.craft);
+  deck.rotation.x = hover.rotation.x = TILT;
+  scene.add(deck, hover);
+
+  /* ---------- the sequence ---------- */
+  const SLIDE = 1.9, SPIN = Math.PI * 2 / 26, FACING = -0.86;
+  const out = k => 1 - Math.pow(1 - clamp(k, 0, 1), 3.2), away = k => Math.pow(clamp(k, 0, 1), 2.4);
+  const rest = V(0, 0, 0), spot = V(0, 0, 0), heading = V(NOSE.x, NOSE.y, 0).normalize(), lift = V(0, 1, 0).applyAxisAngle(V(1, 0, 0), TILT);
+  // `t` runs from the moment `shown` (0 Roadrunner, 1 Fury) was asked for; `swap` is whether it replaced the other one
+  let shown = 0, swap = false, t = 99, turn = 0, drawn = false, travel = 1, drop = 1, size = 1;
+  const length = () => shown ? 3.3 : swap ? 0.7 + SLIDE : SLIDE;
+  function place() {
+    // Roadrunner slides in from the bottom left along its own heading and holds still; it leaves straight down
+    const wait = swap ? 0.7 : 0, inn = shown ? 1 : out((t - wait) / SLIDE), gone = shown ? away(t / 0.9) : 0;
+    rig.visible = shown ? t < 0.9 : t >= wait;
+    rig.position.copy(rest).addScaledVector(heading, -travel * (1 - inn)); rig.position.y -= drop * gone;
+    // the platform comes down first, then Fury settles over it; they leave downwards together
+    const deckIn = shown ? out((t - 0.65) / 1.25) : 1, furyIn = shown ? out((t - 1.55) / 1.75) : 1, left = shown ? 0 : away(t / 0.95);
+    deck.visible = shown ? t > 0.65 : swap && t < 0.95; hover.visible = shown ? t > 1.55 : swap && t < 0.95;
+    deck.position.copy(spot); deck.position.y += drop * (1 - deckIn - left);
+    const bob = reduceMotion ? 0 : 0.07 * Math.sin(turn * 3.4);
+    hover.position.copy(spot).addScaledVector(lift, (HOVER + bob) * size); hover.position.y += drop * (1 - furyIn - left);
+    fury.craft.rotation.y = FACING + turn;
+    fury.shade.uSpin.value = fury.craft.rotation.y; fury.shade.uLift.value = 1 - furyIn;
+    where.uMid.value.copy(hover.position); where.uSize.value = size;
+    drawn = false;
+  }
+
+  return {
+    /** Compiles everything and draws it once, unseen. */
+    async warm() {
+      const all = () => { for (const o of [rig, deck, hover]) o.visible = true; };
+      all(); await renderer.compileAsync(scene, cam);
+      all(); renderer.render(scene, cam);
+      renderer.getContext().readPixels(0, 0, 1, 1, 0x1908, 0x1401, new Uint8Array(4));   // wait until it has really been drawn
+      renderer.clear(); place();
+    },
+    show() { shown = 0; swap = false; t = reduceMotion ? 99 : 0; place(); canvas.style.opacity = 1; },
+    hide() { canvas.style.opacity = 0; },
+    /** Swap to the other aircraft. Returns which one is coming (0 Roadrunner, 1 Fury), or -1 if it's still mid-change. */
+    next() {
+      if (t < length() - 0.5) return -1;
+      shown = 1 - shown; swap = true; t = reduceMotion ? 99 : 0;
+      if (shown) turn = reduceMotion ? 0 : -SPIN * 4.2;        // so it arrives showing its best side
+      place();
+      return shown;
+    },
+    resize(w, h, ratio) {
+      renderer.setPixelRatio(ratio);
       renderer.setSize(w, h, false);
-      cam.aspect = w / h; wide = w >= 900;
-      cam.position.set(0, 0, 15); cam.updateProjectionMatrix();
-      const halfH = 15 * Math.tan(THREE.MathUtils.degToRad(16)), halfW = halfH * cam.aspect;
-      const long = clamp((cam.aspect - 1.6) / 0.5, 0, 1);       // very wide windows: smaller and further right, clear of the title
-      rig.scale.setScalar(wide ? Math.min(halfW * 0.196, halfH * lerp(0.33, 0.31, long)) : halfW * 0.225);
-      rig.position.set(wide ? halfW * lerp(0.31, 0.37, long) : halfW * 0.16, wide ? halfH * lerp(0.17, 0.09, long) : halfH - halfW * 1.12, 0);
+      cam.aspect = w / h; cam.position.set(0, 0, 15); cam.updateProjectionMatrix();
+      if (w >= 900) where.uWords.value.set(0.18, 0.5).multiplyScalar(w * ratio); else where.uWords.value.set(-2, -1);
+      const wide = w >= 900, halfH = 15 * Math.tan(THREE.MathUtils.degToRad(16)), halfW = halfH * cam.aspect;
+      const big = wide ? Math.min(halfW * 0.2, halfH * 0.32) : halfW * 0.2;
+      rig.scale.setScalar(big);
+      // placed by its nose, so the nose is always in view whatever the window's shape
+      const tip = NOSE.clone().multiplyScalar(5 * big), near = (15 - tip.z) / 15;
+      rest.set((wide ? 0.9 : 0.84) * halfW * near - tip.x, (wide ? halfH * 0.84 : halfH - halfW * 0.42) * near - tip.y, 0);
+      size = wide ? Math.min(halfW * 0.12, halfH * 0.2) : halfW * 0.15;
+      deck.scale.setScalar(size); hover.scale.setScalar(size);
+      spot.set(wide ? halfW * 0.95 - BASE_R * size : 0, wide ? -halfH * 0.42 : halfH - halfW * 1.72, 0);
+      travel = halfW * 1.5; drop = halfH * 2.3;
+      place();
     },
     update(dt) {
-      if (!on) return;
-      t = reduceMotion ? 99 : t + dt;
-      const gather = clamp(t / 1.7, 0, 1), show = smoothstep(t, 1.0, 3.6);
-      dots.material.uniforms.uGather.value = gather;
-      shared.uShow.value = show;
-      const s = reduceMotion ? 0 : t;
-      shared.uTime.value = s;
-      for (const k of ['x', 'y']) look[k] += ((reduceMotion ? 0 : aim[k]) - look[k]) * Math.min(1, dt * 2.2);
-      const arrive = reduceMotion ? 0 : Math.pow(1 - clamp(t / 4.2, 0, 1), 3);
-      // nose down and towards the viewer's left, banked enough to show the top of a wing
-      craft.rotation.set(0.46 + 0.02 * Math.sin(s * 0.43) + look.y * 0.05, -0.74 - arrive * 0.5 + 0.03 * Math.sin(s * 0.31) + look.x * 0.08, -0.36 + 0.035 * Math.sin(s * 0.37 + 1) + arrive * 0.35, 'YXZ');
-      craft.position.set(0, 0.07 * Math.sin(s * 0.5), -arrive * 3);
-      // the lights wander, so highlights slide along the skin
-      scene.environmentRotation.set(0.12 * Math.sin(s * 0.21), 0.32 * Math.sin(s * 0.17 + 0.4), 0.18 * Math.sin(s * 0.13));
+      const spinning = shown && !reduceMotion;
+      if (t >= length() && !spinning) return;
+      t += dt;
+      if (!reduceMotion) turn += dt * SPIN;
+      place();
     },
-    render() { renderer.render(scene, cam); },
-    craft, cam, rig, scene,
+    render() { if (!drawn) { renderer.render(scene, cam); drawn = true; } },
   };
-  return api;
 }

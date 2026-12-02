@@ -90,45 +90,70 @@ export function createDetail(renderer, { reduceMotion = false, onBack } = {}) {
 
   /* ---------- the aircraft (visual: 'craft') ---------- */
   // It has its own canvas between the title and the story; the haze behind it is drawn on the main one.
-  const haze = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
-    uniforms: { uTime: mat.uniforms.uTime, uOn: { value: 0 }, uAspect: { value: 1 } },
-    vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+  // The smoke is soft and slow, so it's worked out on a small canvas and stretched; the light on it is done in full.
+  const NOISE = `
+    float h(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+    float n(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), f.x), f.y); }`;
+  const FLAT = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
+  const smoke = new THREE.WebGLRenderTarget(1, 1, { depthBuffer: false }), aspect = { value: 1 };
+  const smokeScene = new THREE.Scene().add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
+    uniforms: { uTime: mat.uniforms.uTime, uAspect: aspect },
+    vertexShader: FLAT,
     fragmentShader: `
-      varying vec2 vUv; uniform float uTime, uOn, uAspect;
-      float h(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
-      float n(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), f.x), f.y); }
+      varying vec2 vUv; uniform float uTime, uAspect;
+      ${NOISE}
       float fbm(vec2 p) { float a = 0.5, s = 0.0; for (int i = 0; i < 5; i++) { s += a * n(p); p = mat2(1.6, 1.2, -1.2, 1.6) * p + 3.1; a *= 0.5; } return s; }
       void main() {
         vec2 p = vec2(vUv.x * uAspect, vUv.y) * 1.7;
-        vec2 drift = vec2(uTime * 0.035, uTime * 0.018);                        // streaming back from the nose
-        float smoke = fbm(p - drift + 1.3 * fbm(p * 0.8 - drift * 0.6));
-        smoke = smoothstep(0.32, 0.95, smoke);
+        vec2 drift = vec2(uTime * 0.02, uTime * 0.012);
+        gl_FragColor = vec4(smoothstep(0.32, 0.95, fbm(p - drift + 1.3 * fbm(p * 0.8 - drift * 0.6))), 0.0, 0.0, 1.0);
+      }`,
+    depthTest: false, depthWrite: false,
+  })));
+  const haze = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
+    uniforms: { uOn: { value: 0 }, tSmoke: { value: smoke.texture } },
+    vertexShader: FLAT,
+    fragmentShader: `
+      varying vec2 vUv; uniform float uOn; uniform sampler2D tSmoke;
+      ${NOISE}
+      void main() {
+        float smoke = texture2D(tSmoke, vUv).r;
         vec2 c = (vUv - vec2(0.7, 0.6)) * vec2(1.0, 0.85);
         float lit = exp(-dot(c, c) * 5.5);
-        float beam = exp(-pow((vUv.x - 0.82 + (1.0 - vUv.y) * 0.42) * 5.0, 2.0)) * vUv.y;   // a shaft of light from above
-        vec3 col = vec3(0.16, 0.19, 0.25) * lit * (0.22 + smoke) + vec3(0.12, 0.15, 0.22) * beam * (0.15 + 0.7 * smoke);
-        col += vec3(0.02, 0.05, 0.16) * lit * smoke;
+        vec3 col = vec3(0.075, 0.09, 0.12) * lit * (0.1 + smoke);
+        col += vec3(0.01, 0.02, 0.06) * lit * smoke;
         gl_FragColor = vec4(vec3(0.0274, 0.0314, 0.0392) + col * uOn + (h(gl_FragCoord.xy) - 0.5) / 160.0, uOn);
       }`,
     transparent: true, depthTest: false, depthWrite: false,
   }));
   haze.frustumCulled = false; haze.renderOrder = -1; haze.visible = false;
   scene.add(haze);
-  let craft = null, flying = false;
-  function prepare() {
-    if (craft !== null) return;
+  let craft = null, flying = false, size = [innerWidth, innerHeight, 1];
+  /** Builds the aircraft and gets it ready to draw; without it, its page shows a figure like the others. */
+  async function prepare() {
     const c = document.createElement('canvas');
     c.className = 'detail-craft'; c.setAttribute('aria-hidden', 'true');
     title.after(c);
-    try { craft = createCraft(c, { reduceMotion }); craft.resize(innerWidth, innerHeight); craft.warm(); } catch (e) { console.warn('aircraft unavailable', e); c.remove(); craft = false; }
+    try {
+      const made = createCraft(c, { reduceMotion });
+      made.resize(...size);
+      await made.warm();
+      craft = made;
+      craft.resize(...size);
+    } catch (e) { console.warn('aircraft unavailable', e); c.remove(); }
   }
 
+  const shapes = Object.fromEntries(Object.entries(FIGURES).map(([name, make]) => {
+    const a = new Float32Array(COUNT * 3);
+    for (let i = 0; i < COUNT; i++) make(i, COUNT).toArray(a, i * 3);
+    return [name, a];
+  }));
   function setFigure(name) {
-    const make = FIGURES[name] || FIGURES.globe, pos = geo.attributes.position;
-    for (let i = 0; i < COUNT; i++) { const p = make(i, COUNT); pos.setXYZ(i, p.x, p.y, p.z); }
-    pos.needsUpdate = true;
+    if (!shapes[name]) name = 'globe';
+    geo.attributes.position.array.set(shapes[name]);
+    geo.attributes.position.needsUpdate = true;
     mat.uniforms.uWave.value = name === 'signal' ? 1 : 0;
-    mat.uniforms.uTilt.value = TILT[name] ?? 0.3;
+    mat.uniforms.uTilt.value = TILT[name];
   }
 
   /* ---------- the page ---------- */
@@ -163,21 +188,57 @@ export function createDetail(renderer, { reduceMotion = false, onBack } = {}) {
   const move = (frames, dur) => title.animate(frames, { duration: reduceMotion ? 1 : dur, easing: 'cubic-bezier(.65,0,.15,1)', fill: 'both' });
   let flight = null;
 
+  /* Scrolling down past the end of the story swaps the aircraft; scrolling up only ever scrolls the story. */
+  const NAMES = ['Roadrunner', 'Fury'], nextBtn = page.querySelector('.detail-next');
+  function label(i) {
+    nextBtn.querySelector('.now').textContent = `${i + 1}/${NAMES.length} ${NAMES[i]}`;
+    nextBtn.querySelector('.then').textContent = NAMES[(i + 1) % NAMES.length];
+  }
+  const swap = () => { const i = craft.next(); if (i >= 0) label(i); };
+  const canSwap = () => flying && page.classList.contains('open');
+  const atEnd = () => page.scrollTop + page.clientHeight >= page.scrollHeight - 2;
+  nextBtn.addEventListener('click', () => { if (canSwap()) swap(); });
+  let lastWheel = 0, used = false;
+  page.addEventListener('wheel', e => {
+    if (!canSwap() || e.ctrlKey || innerWidth < 900) return;     // ctrl+wheel is zoom; on narrow screens the button does it
+    if (e.timeStamp - lastWheel > 160) used = !atEnd();          // a new gesture: one swap each, and only if it began at the end
+    lastWheel = e.timeStamp;
+    if (e.deltaY <= 0 || !atEnd()) return;
+    e.preventDefault();
+    if (!used) { used = true; swap(); }
+  }, { passive: false });
+  page.addEventListener('keydown', e => {
+    if (!canSwap() || !atEnd() || !(e.key === 'ArrowDown' || e.key === 'PageDown')) return;
+    e.preventDefault(); if (!e.repeat) swap();
+  });
+
+  function drawFigure() {
+    if (haze.visible) { renderer.setRenderTarget(smoke); renderer.render(smokeScene, cam); renderer.setRenderTarget(null); }
+    renderer.clearDepth();
+    renderer.render(scene, cam);
+  }
+
   return {
-    /** Build the aircraft ahead of time, so opening its page doesn't stutter. */
     prepare,
+    /** Draws everything once, so opening a page never has to wait for it. */
+    warm() {
+      figure.visible = haze.visible = true;
+      haze.material.uniforms.uOn.value = 1;
+      drawFigure();
+      haze.material.uniforms.uOn.value = 0;
+    },
     open(item, src) {
-      if (item.visual === 'craft') prepare();
       flying = item.visual === 'craft' && !!craft;
       page.classList.toggle('has-craft', flying);
-      fill(item); setFigure(item.visual === 'craft' ? 'gyro' : item.visual);
+      fill(item);
+      if (!flying) setFigure(item.visual === 'craft' ? 'gyro' : item.visual);
       figure.visible = !flying; haze.visible = flying;
       page.hidden = false; page.scrollTop = 0;
       page.classList.remove('leaving');
       flight?.cancel();
       flight = move([{ transform: over(src) }, { transform: 'none' }], 1000);
       form = reduceMotion ? 1 : 0; formTo = 1;
-      if (flying) craft.show();
+      if (flying) { craft.show(); label(0); }
       requestAnimationFrame(() => page.classList.add('open'));
       page.focus({ preventScroll: true });
     },
@@ -189,14 +250,16 @@ export function createDetail(renderer, { reduceMotion = false, onBack } = {}) {
       flight = move([{ transform: 'none' }, { transform: over(src) }], 850);
       flight.finished.then(() => { done?.(); page.hidden = true; page.classList.remove('leaving'); flight?.cancel(); flight = null; }, () => {});
     },
-    resize(w, h) {
+    resize(w, h, ratio) {
+      size = [w, h, ratio];
       cam.aspect = w / h; cam.updateProjectionMatrix();
       const wide = w >= 900, halfH = 6 * Math.tan(THREE.MathUtils.degToRad(15)), halfW = halfH * cam.aspect;
       // beside the story when there's room, otherwise faintly behind it
       figure.position.set(wide ? halfW * 0.46 : 0, wide ? -0.05 : -halfH * 0.35, 0);
       figure.scale.setScalar(wide ? Math.min(halfH * 0.66, halfW * 0.4) : halfW * 0.8);
-      haze.material.uniforms.uAspect.value = cam.aspect;
-      if (craft) craft.resize(w, h);
+      aspect.value = cam.aspect;
+      smoke.setSize(Math.ceil(w / 4), Math.ceil(h / 4));
+      craft?.resize(...size);
       mat.uniforms.uDim.value = wide ? 1 : 0.13;
     },
     update(dt) {
@@ -206,6 +269,6 @@ export function createDetail(renderer, { reduceMotion = false, onBack } = {}) {
       if (flying) craft.update(dt);
       if (!reduceMotion) mat.uniforms.uTime.value += dt;
     },
-    render() { if (form > 0.001) { renderer.clearDepth(); renderer.render(scene, cam); if (flying) craft.render(); } },
+    render() { if (form > 0.001) drawFigure(); if (flying) craft.render(); },
   };
 }
