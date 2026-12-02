@@ -7,16 +7,25 @@
   <meta name="description" content="Desmond Jung: developer and designer.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600;800&family=JetBrains+Mono:wght@400&display=swap">
-  <link rel="stylesheet" href="style.css?v=6">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600;800&family=JetBrains+Mono:wght@400&family=Prompt:wght@800&display=swap">
+  <link rel="stylesheet" href="style.css?v=10">
   <script type="importmap">
     {
       "imports": {
-        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js",
         "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
       }
     }
   </script>
+  <link rel="preload" href="assets/macbook.glb" as="fetch" crossorigin>
+  <link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js">
+  <link rel="modulepreload" href="scene.js">
+  <link rel="modulepreload" href="os.js">
+  <link rel="modulepreload" href="cloud.js">
+  <link rel="modulepreload" href="detail.js">
+  <link rel="modulepreload" href="craft.js">
+  <link rel="modulepreload" href="fury.js">
+  <link rel="modulepreload" href="content.js">
 </head>
 <body>
   <canvas id="stage" aria-label="A laptop on a desk. The laptop's menu: Experience, Projects, Education, Contact."></canvas>
@@ -37,6 +46,7 @@
   <article id="detail" tabindex="-1" aria-labelledby="detail-title" hidden>
     <h2 id="detail-title"></h2>
     <div class="detail-story"></div>
+    <button class="detail-next" type="button"><span class="now"></span><span class="how"><span class="by-wheel">Scroll for</span><span class="by-tap">Next:</span> <span class="then"></span> ↓</span></button>
     <button class="detail-back" type="button">← Back <kbd>esc</kbd></button>
   </article>
 
