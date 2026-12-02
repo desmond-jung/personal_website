@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600;800&family=JetBrains+Mono:wght@400&display=swap">
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=6">
   <script type="importmap">
     {
       "imports": {
@@ -19,20 +19,26 @@
   </script>
 </head>
 <body>
-  <h1 class="sr-only">Desmond Jung</h1>
-  <canvas id="stage" aria-label="A desk with a laptop showing Desmond Jung's portfolio. The laptop screen has an earbud-shaped piece missing."></canvas>
+  <canvas id="stage" aria-label="A laptop on a desk. The laptop's menu: Experience, Projects, Education, Contact."></canvas>
+
+  <div id="nameplate"><h1>Desmond Jung</h1></div>
 
   <div id="loader" role="status" aria-live="polite">
     <span class="loader-dot"></span><span class="sr-only">Loading</span>
   </div>
 
-  <p id="hint" aria-live="polite">Plug an earbud into the screen to finish the puzzle · drag elsewhere to spin the laptop</p>
-  <button id="back" type="button">← Back to the desk</button>
+  <p id="hint" aria-live="polite">Click the screen to look around · drag to spin the laptop</p>
   <p class="credit">
     MacBook model: <a href="https://sketchfab.com/3d-models/macbook-pro-m3-space-black-16-free-6b46aa09dc4d4e90a79ea06f1d0aa719" target="_blank" rel="noopener">"MacBook Pro M3 Space Black 16" Free"</a>
     by <a href="https://sketchfab.com/EV_car2013" target="_blank" rel="noopener">EV_car2013</a>,
     <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>
   </p>
+
+  <article id="detail" tabindex="-1" aria-labelledby="detail-title" hidden>
+    <h2 id="detail-title"></h2>
+    <div class="detail-story"></div>
+    <button class="detail-back" type="button">← Back <kbd>esc</kbd></button>
+  </article>
 
   <script type="module" src="main.js"></script>
 </body>

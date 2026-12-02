@@ -2,42 +2,47 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { Reflector } from 'three/addons/objects/Reflector.js';
 import { jigsawShape, extrudePiece } from './jigsaw.js';
-import { createScreen, CW, HOLE } from './screen.js';
-import { makeEarbud, budSilhouette, CableSim, Tube, BUD, BUD_SCALE } from './earbuds.js';
+import { createScreen, CW } from './screen.js';
+import { createOS } from './os.js';
+import { createCloud } from './cloud.js';
+import { createDetail } from './detail.js';
+import { PROFILE, SECTIONS } from './content.js';
+
+// The jigsaw is switched off for now: the laptop shows the navigation straight away. Set this to true
+// to bring back the pieces, the flip and the decode.
+const PUZZLE = false;
 
 /* ================================================================== setup */
 const canvas = document.getElementById('stage');
 const hintEl = document.getElementById('hint');
-const backBtn = document.getElementById('back');
 
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
 renderer.outputColorSpace = THREE.SRGBColorSpace;
-renderer.toneMapping = THREE.NoToneMapping;   // identical colours whether drawn direct or via the puzzle texture
+renderer.toneMapping = THREE.NoToneMapping;   // the screen's colours come through exactly as drawn
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.autoUpdate = false;        // re-rendered only on frames where something moves
 renderer.autoClear = false;
 renderer.setClearColor(0x0b0c0e, 0);           // alpha 0 so the desk reflection only shows real objects
 
 const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-const WAVE_SPREAD = reduceMotion ? 0 : 1.7;
-const FLIP_TIME = reduceMotion ? 0.01 : 0.95;
-const JITTER = reduceMotion ? 0 : 0.12;
-const SEAM_FADE = reduceMotion ? 0.01 : 0.9;
 
 const clamp01 = v => Math.min(1, Math.max(0, v));
 const ease = {
   outCubic: t => 1 - Math.pow(1 - t, 3),
   inOutCubic: t => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2),
+  outQuart: t => 1 - Math.pow(1 - t, 4),
+  inOutSine: t => -(Math.cos(Math.PI * t) - 1) / 2,
   outBack: (t, s = 1.2) => 1 + (s + 1) * Math.pow(t - 1, 3) + s * Math.pow(t - 1, 2),
 };
 
 const tweens = [];
-function tween(dur, onUpdate, onDone) {
-  tweens.push({ t0: performance.now() / 1000, dur: reduceMotion ? 0.01 : dur, onUpdate, onDone });
+const SPEED = +new URLSearchParams(location.search).get('speed') || 1;   // ?speed=0.25 for slow motion
+function tween(dur, onUpdate, onDone, delay = 0) {
+  tweens.push({ t0: performance.now() / 1000 + delay / SPEED, dur: reduceMotion ? 0.01 : dur / SPEED, onUpdate, onDone });
 }
 function runTweens(now) {
   for (let i = tweens.length - 1; i >= 0; i--) {
@@ -50,8 +55,11 @@ function runTweens(now) {
 /* ================================================================== load */
 const draco = new DRACOLoader().setDecoderPath('https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/libs/draco/gltf/');
 const [gltf] = await Promise.all([
+
   new GLTFLoader().setDRACOLoader(draco).loadAsync('assets/macbook.glb'),
   document.fonts.load('800 100px "Inter Tight"').catch(() => null),
+  document.fonts.load('600 60px "Inter Tight"').catch(() => null),
+  document.fonts.load('400 30px "Inter Tight"').catch(() => null),
   document.fonts.load('500 30px "Inter Tight"').catch(() => null),
   document.fonts.load('400 30px "JetBrains Mono"').catch(() => null),
 ]);
@@ -152,7 +160,7 @@ const DESK = { left: -1.6, right: 0.46, back: -0.5, front: 0.3, t: 0.024, r: 0.0
   scene3d.add(desk);
 }
 
-// mirror-like reflection of the laptop and earbuds on the desk top, blended in softly
+// mirror-like reflection of the laptop and pieces on the desk top, blended in softly
 const FadeReflectorShader = {
   name: 'FadeReflectorShader',
   uniforms: { color: { value: null }, tDiffuse: { value: null }, textureMatrix: { value: null }, opacity: { value: 0.3 } },
@@ -169,7 +177,7 @@ const FadeReflectorShader = {
     }`,
 };
 const reflector = new Reflector(new THREE.PlaneGeometry(DESK.right - DESK.left - DESK.r, DESK.front - DESK.back), {
-  textureWidth: 1024, textureHeight: 1024, clipBias: 0.002, color: 0xffffff, shader: FadeReflectorShader,
+  textureWidth: 512, textureHeight: 512, clipBias: 0.002, color: 0xffffff, shader: FadeReflectorShader,
 });
 reflector.material.transparent = true;
 reflector.material.depthWrite = false;
@@ -180,15 +188,7 @@ scene3d.add(reflector);
 
 /* ---------- the MacBook ---------- */
 const laptop = gltf.scene;
-// the base as a box in the laptop's own frame, so the cable can't pass through it
-const baseBox = new THREE.Box3();
-laptop.updateMatrixWorld(true);
-laptop.getObjectByName('LaptopBase').traverse(o => {
-  if (!o.isMesh) return;
-  o.geometry.computeBoundingBox();
-  baseBox.union(o.geometry.boundingBox.clone().applyMatrix4(o.matrixWorld));
-});
-// the whole laptop (base + lid) in its own frame: used to keep the earbuds in view and to seat it on the desk
+// the whole laptop (base + lid) in its own frame: used to keep the pieces in view and to seat it on the desk
 const allBox = new THREE.Box3();
 laptop.traverse(o => {
   if (!o.isMesh) return;
@@ -282,194 +282,202 @@ screenPlane.updateMatrixWorld(true);
 const pxToPlane = (px, py) => new THREE.Vector3((px / CW - 0.5) * SW, (0.5 - py / CH) * SH, 0);
 
 laptop.attach(screenPlane);                  // turns with the laptop
+const SCREEN_BASE = screenPlane.material.color.r;
 
-/* ---------- the earbud-shaped hole in the screen ---------- */
-const holeShape = budSilhouette(BUD_SCALE * 1.06);
-const holeLocal = pxToPlane(HOLE.cx, HOLE.cy);
-const hole = new THREE.Group();
-hole.position.copy(holeLocal).setZ(0.00005);
-hole.add(new THREE.Mesh(new THREE.ShapeGeometry(holeShape, 32), new THREE.MeshBasicMaterial({ color: 0x16191e })));
-const holeEdgeMat = new THREE.LineBasicMaterial({ color: 0x2f6bff });
-const holeEdge = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(holeShape.getPoints(32)), holeEdgeMat);
-holeEdge.position.z = 0.00001;
-hole.add(holeEdge);
-screenPlane.add(hole);
-let holeFilled = false;
-
-const SNAP_SQUASH = 0.3;                      // the bud presses almost flat into the screen
-function slotPose() {
-  screenPlane.updateWorldMatrix(true, false);
-  const quat = screenPlane.getWorldQuaternion(new THREE.Quaternion());
-  const pos = screenPlane.localToWorld(holeLocal.clone().setZ(BUD.halfThick * SNAP_SQUASH + 0.0002));
-  return { pos, quat, normal: new THREE.Vector3(0, 0, 1).applyQuaternion(quat) };
+/* ---------- the screen as a jigsaw: ~130 black pieces float in and build it, 2 land on the desk ---------- */
+// The screen is cut into a 16 x 8 jigsaw. Every piece's face shows its part of the live screen.
+const GC = 16, GR = 8;
+const cellW = SW / GC, cellH = SH / GR;
+const PIECE_T = 0.003, PIECE_BEVEL = 0.0005;
+const deskTop = DESK_Y + 0.0035;
+const MISSING = !PUZZLE ? [] : [
+  { cell: [3, 2], desk: [-0.30, 0.10, 0.6] },
+  { cell: [11, 5], desk: [-0.21, 0.24, -0.4] },
+];
+// all-black pieces: just enough sheen on the edges and faces to read their shape in flight
+const pieceSide = new THREE.MeshStandardMaterial({ color: 0x15171b, roughness: 0.35, metalness: 0.5, envMapIntensity: 0.6 });
+const pieceBack = new THREE.MeshStandardMaterial({ color: 0x0a0b0d, roughness: 0.5, metalness: 0.2, envMapIntensity: 0.25 });
+const pieceFront = new THREE.MeshBasicMaterial({ color: 0x07080a });   // unlit, so it stays black like the screen glass
+const pieceLit = new THREE.MeshBasicMaterial({ map: screen.texture, color: new THREE.Color().setScalar(SCREEN_BASE) });   // its part of the page
+// the two gaps glow blue so they stand out on the black screen
+const holeFill = new THREE.MeshBasicMaterial({ color: 0x0c2358 });
+const holeRim = new THREE.MeshBasicMaterial({ color: 0x4d86ff, side: THREE.DoubleSide });
+/** A band of width `w` just inside a closed outline (lines can't be drawn thicker than a pixel). */
+function rimGeometry(shape, w) {
+  let pts = shape.getPoints(10);
+  pts = pts.filter((p, i) => p.distanceTo(pts[(i + 1) % pts.length]) > 1e-7);
+  const inward = THREE.ShapeUtils.isClockWise(pts) ? -1 : 1;
+  const n = pts.length, pos = [], idx = [];
+  pts.forEach((p, i) => {
+    const t = pts[(i + 1) % n].clone().sub(pts[(i + n - 1) % n]).normalize();
+    pos.push(p.x, p.y, 0, p.x - t.y * w * inward, p.y + t.x * w * inward, 0);
+    const a = i * 2, b = ((i + 1) % n) * 2;
+    idx.push(a, b, a + 1, b, b + 1, a + 1);
+  });
+  return new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)).setIndex(idx);
 }
 
-/* ---------- wired earbuds with a simulated cable ---------- */
-const deskTop = DESK_Y + 0.0035;
-const plastic = new THREE.MeshPhysicalMaterial({ color: 0xf3f2ef, roughness: 0.26, clearcoat: 0.7, clearcoatRoughness: 0.2 });
-const budMats = {
-  plastic,
-  grille: new THREE.MeshStandardMaterial({ color: 0x8c8c8c, roughness: 0.55, metalness: 0.5 }),
-  accent: new THREE.MeshStandardMaterial({ color: 0xcfcfcf, roughness: 0.3, metalness: 0.85 }),
-};
-const cableMat = new THREE.MeshStandardMaterial({ color: 0xf1f0ec, roughness: 0.45 });
-const R = 0.0011;                             // cable radius
-const STEM_R = 0.0026 * BUD_SCALE;
+// tab directions shared by neighbouring pieces (seeded, so the cut is the same on every visit)
+let seed = 20261201;
+const coin = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647 < 0.5 ? 1 : -1; };
+const vEdge = [...Array(GR)].map(() => [...Array(GC - 1)].map(coin));
+const hEdge = [...Array(GR - 1)].map(() => [...Array(GC)].map(coin));
+const cellEdges = (c, r) => [
+  r === 0 ? 0 : -hEdge[r - 1][c], c === GC - 1 ? 0 : vEdge[r][c],
+  r === GR - 1 ? 0 : hEdge[r][c], c === 0 ? 0 : -vEdge[r][c - 1],
+];
 
-const onDeskTop = (x, z) => x > DESK.left && x < DESK.right - 0.01 && z > DESK.back && z < DESK.front;
-const laptopCollider = { box: baseBox, matrix: laptop.matrixWorld, inverse: new THREE.Matrix4() };
-const sim = new CableSim({ floorAt: (x, z) => (onDeskTop(x, z) ? deskTop : 0), colliders: [laptopCollider] });
+/** A piece for cell (c, r): front face at z = 0, centred on its cell, uv'd onto its part of the screen. */
+function makePiece(c, r) {
+  const shape = jigsawShape(cellW, cellH, cellEdges(c, r));
+  const slotLocal = new THREE.Vector3(-SW / 2 + (c + 0.5) * cellW, SH / 2 - (r + 0.5) * cellH, 0);
+  const geo = extrudePiece(shape, { depth: PIECE_T, curveSegments: 7, bevelEnabled: true, bevelThickness: PIECE_BEVEL, bevelSize: 0.00025, bevelSegments: 1 });
+  geo.translate(-cellW / 2, cellH / 2, -(PIECE_T + PIECE_BEVEL));
+  const pos = geo.attributes.position, uv = geo.attributes.uv;
+  for (let i = 0; i < pos.count; i++) uv.setXY(i, (slotLocal.x + pos.getX(i)) / SW + 0.5, (slotLocal.y + pos.getY(i)) / SH + 0.5);
+  const mesh = new THREE.Mesh(geo, [pieceBack, pieceSide, pieceFront]);
+  mesh.castShadow = true; mesh.receiveShadow = true;
+  mesh.visible = false;
+  return { mesh, shape, slotLocal };
+}
 
-// initial layout, in a frame on the desk turned with the laptop (x right, z towards the viewer)
+// world frame on the desk, turned with the laptop's resting angle (x right, z towards the viewer)
 const deskFrame = new THREE.Object3D();
 deskFrame.position.set(0, deskTop, 0);
 deskFrame.rotation.y = LAPTOP_YAW;
 deskFrame.updateMatrixWorld(true);
-const onDesk = (x, z, y = R) => deskFrame.localToWorld(new THREE.Vector3(x, y, z));
+const FACE_UP = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
+const deskQuat = yaw => new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw).multiply(FACE_UP);
+const LIE_Y = deskTop + PIECE_T + PIECE_BEVEL * 2;   // the piece's face height when lying face-up
 
-// plug in the headphone jack (part of the laptop, so it spins with it)
-const jackLocal = laptop.worldToLocal(laptop.getObjectByName('HeadphoneJack').getWorldPosition(new THREE.Vector3()));
-const OUT = new THREE.Vector3(-1, 0, 0);     // the laptop's left side
-const plug = new THREE.Mesh(new THREE.CapsuleGeometry(0.0026, 0.011, 6, 16), plastic);
-plug.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), OUT);
-plug.position.copy(jackLocal).addScaledVector(OUT, 0.0075);
-plug.castShadow = true;
-laptop.add(plug);
-const plugEndLocal = jackLocal.clone().addScaledVector(OUT, 0.0165);
+// the pieces that assemble the screen (children of the screen, so they line up exactly)
+const isMissing = (c, r) => MISSING.some(m => m.cell[0] === c && m.cell[1] === r);
+const assembly = [];
+if (PUZZLE) for (let r = 0; r < GR; r++) for (let c = 0; c < GC; c++) {
+  if (isMissing(c, r)) continue;
+  const p = makePiece(c, r);
+  screenPlane.add(p.mesh);
+  assembly.push({ ...p, c, r });
+}
 
-const plugNode = sim.add(laptop.localToWorld(plugEndLocal.clone()), R);
-sim.pin[plugNode] = true;
-const splitNode = sim.add(onDesk(-0.205, 0.215, 0.0022), 0.0022, 2);
-const STEM_LEN = Math.abs(BUD.stemEnd);
-
-const buds = [
-  { end: [-0.172, 0.268], dir: [0.3, 1], via: [[-0.19, 0.245]] },
-  { end: [-0.146, 0.202], dir: [1, -0.06], via: [[-0.172, 0.208]] },
-].map(({ end, dir, via }) => {
-  const d = deskFrame.localToWorld(new THREE.Vector3(dir[0], 0, dir[1])).sub(deskFrame.position).normalize();
-  const P = sim.add(onDesk(end[0], end[1], STEM_R), STEM_R, 1);
-  const H = sim.add(sim.pos[P].clone().addScaledVector(d, STEM_LEN).setY(deskTop + BUD.halfThick), BUD.halfThick, 3);
-  sim.link(H, P, STEM_LEN);
-  const chain = sim.chain(splitNode, P, via.map(([x, z]) => onDesk(x, z)), 0.009, R);
-  const group = makeEarbud(budMats);
-  scene3d.add(group);
-  const tube = new Tube(chain.length, R, cableMat);
-  scene3d.add(tube);
-  return { H, P, chain, group, tube, snapped: false, squash: 1, lastZ: new THREE.Vector3(0, 1, 0), hold: null };
+// the two that fall: their holes stay in the screen, and they end up on the desk for you to place
+const tiles = MISSING.map(({ cell: [c, r], desk }, idx) => {
+  const { mesh, shape, slotLocal } = makePiece(c, r);
+  const hole = new THREE.Group();
+  hole.position.set(slotLocal.x - cellW / 2, slotLocal.y + cellH / 2, 0.00005);
+  hole.add(new THREE.Mesh(new THREE.ShapeGeometry(shape, 8), holeFill));
+  const rimMesh = new THREE.Mesh(rimGeometry(shape, 0.0007), holeRim);
+  rimMesh.position.z = 0.00015;               // just above the neighbouring pieces' faces
+  hole.add(rimMesh);
+  hole.visible = false;                       // shown once the rest of the screen is built
+  screenPlane.add(hole);
+  scene3d.add(mesh);
+  const yaw = LAPTOP_YAW + desk[2];
+  const deskPos = deskFrame.localToWorld(new THREE.Vector3(desk[0], 0, desk[1])).setY(LIE_Y);
+  return { idx, c, r, mesh, hole, slotLocal, yaw, deskPos, state: 'intro' };
 });
-const mainChain = sim.chain(plugNode, splitNode,
-  [onDesk(-0.21, -0.02), onDesk(-0.25, 0.05), onDesk(-0.262, 0.13), onDesk(-0.24, 0.195)], 0.009, R);
-const mainTube = new Tube(mainChain.length, R, cableMat);
-scene3d.add(mainTube);
-const bead = new THREE.Mesh(new THREE.CapsuleGeometry(0.0022, 0.006, 6, 12), plastic);
-bead.castShadow = true;
-scene3d.add(bead);
+let placedCount = 0;
 
-// orientation of a free bud: stem towards its cable, flat side facing up
-function freeQuat(b) {
-  const y = sim.pos[b.H].clone().sub(sim.pos[b.P]).normalize();
-  const z = new THREE.Vector3(0, 1, 0).addScaledVector(y, -y.y);
-  if (z.lengthSq() < 1e-6) z.copy(b.lastZ); else z.normalize();
-  b.lastZ.copy(z);
-  const x = new THREE.Vector3().crossVectors(y, z);
-  return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z));
-}
-
-const SIM_DT = 1 / 180;
-let simAcc = 0;
-function stepPhysics(dt) {
-  laptopCollider.inverse.copy(laptop.matrixWorld).invert();
-  sim.pos[plugNode].copy(laptop.localToWorld(plugEndLocal.clone()));
-  const slot = slotPose();
-  for (const b of buds) {
-    if (!b.snapped) continue;
-    if (!b.hold) sim.pos[b.H].copy(slot.pos);
-    const down = new THREE.Vector3(0, -1, 0).applyQuaternion(slot.quat);
-    sim.pos[b.P].copy(sim.pos[b.H]).addScaledVector(down, STEM_LEN);
+// the jigsaw's cut lines stay on the screen once it's built
+const seams = new THREE.Group();
+if (PUZZLE) {
+  const dark = new THREE.LineBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.6 });
+  const light = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.12 });
+  for (let r = 0; r < GR; r++) for (let c = 0; c < GC; c++) {
+    const g = new THREE.BufferGeometry().setFromPoints(jigsawShape(cellW, cellH, cellEdges(c, r)).getPoints(8));
+    const x = -SW / 2 + c * cellW, y = SH / 2 - r * cellH;
+    const a = new THREE.LineLoop(g, dark); a.position.set(x, y, 0.00016);
+    const b = new THREE.LineLoop(g, light); b.position.set(x + 0.0003, y - 0.0003, 0.00015);
+    seams.add(a, b);
   }
-  simAcc = Math.min(simAcc + dt, SIM_DT * 8);
-  while (simAcc >= SIM_DT) { sim.step(SIM_DT); simAcc -= SIM_DT; }
-  keepBudsInView(dt);
+  seams.visible = false;
+  screenPlane.add(seams);
 }
 
-/* ---------- the earbuds never end up under, inside or behind the laptop, or off the desk ---------- */
-const BUD_MARGIN = BUD.headR * 1.6;
-const lcl = new THREE.Vector3(), lray = new THREE.Ray(), hitV = new THREE.Vector3();
-function moveNode(i, to) {                   // teleport a sim node without giving it velocity
-  const d = to.clone().sub(sim.pos[i]);
-  sim.pos[i].add(d); sim.prev[i].add(d);
+// the display is dark until the pieces have built it
+screenPlane.material.map = null;
+screenPlane.material.color.setHex(0x050607);
+screenPlane.material.needsUpdate = true;
+
+function slotPose(t) {
+  screenPlane.updateWorldMatrix(true, false);
+  const quat = screenPlane.getWorldQuaternion(new THREE.Quaternion());
+  const pos = screenPlane.localToWorld(t.slotLocal.clone().setZ(0.0001));
+  return { pos, quat, normal: new THREE.Vector3(0, 0, 1).applyQuaternion(quat) };
 }
-function budHidden(b) {
-  // is the laptop between the camera and this bud?
-  const inv = laptopCollider.inverse;
-  lray.origin.copy(photoCam.position).applyMatrix4(inv);
-  lcl.copy(sim.pos[b.H]).applyMatrix4(inv);
+
+/* ---------- pieces on the desk never end up under, inside or behind the laptop, or off the desk ---------- */
+const allInv = new THREE.Matrix4();
+const PIECE_MARGIN = Math.hypot(cellW, cellH) * 0.62;
+const lcl = new THREE.Vector3(), lray = new THREE.Ray(), hitV = new THREE.Vector3();
+function hiddenByLaptop(p) {
+  lray.origin.copy(photoCam.position).applyMatrix4(allInv);
+  lcl.copy(p).applyMatrix4(allInv);
   lray.direction.copy(lcl).sub(lray.origin);
   const dist = lray.direction.length();
   lray.direction.normalize();
   const hit = lray.intersectBox(allBox, hitV);
-  return !!hit && hit.distanceTo(lray.origin) < dist - BUD_MARGIN;
+  return !!hit && hit.distanceTo(lray.origin) < dist - 0.01;
 }
-function keepBudsInView(dt) {
-  const inv = laptopCollider.inverse, M = laptop.matrixWorld;
-  // which way the camera looks at the laptop, in the laptop's frame (only the desk-plane part matters)
-  const camL = photoCam.position.clone().applyMatrix4(inv);
+/** Moves a desk-level point out of the laptop's footprint, through the nearest side the camera can see. */
+function pushOutOfFootprint(p) {
+  allInv.copy(laptop.matrixWorld).invert();
+  const camL = photoCam.position.clone().applyMatrix4(allInv);
   const c = allBox.getCenter(new THREE.Vector3());
   const toCam = new THREE.Vector2(camL.x - c.x, camL.z - c.z).normalize();
-  const bx0 = allBox.min.x - BUD_MARGIN, bx1 = allBox.max.x + BUD_MARGIN;
-  const bz0 = allBox.min.z - BUD_MARGIN, bz1 = allBox.max.z + BUD_MARGIN;
-  for (const b of buds) {
-    if (b.snapped || sim.pin[b.H]) continue;
-    for (const i of [b.H, b.P]) {
-      lcl.copy(sim.pos[i]).applyMatrix4(inv);
-      if (lcl.x > bx0 && lcl.x < bx1 && lcl.z > bz0 && lcl.z < bz1 && lcl.y < allBox.max.y + BUD_MARGIN) {
-        // inside the laptop's footprint: step out through the nearest side the camera can see
-        const exits = [
-          { d: lcl.x - bx0, n: [-1, 0], set: () => { lcl.x = bx0; } },
-          { d: bx1 - lcl.x, n: [1, 0], set: () => { lcl.x = bx1; } },
-          { d: lcl.z - bz0, n: [0, -1], set: () => { lcl.z = bz0; } },
-          { d: bz1 - lcl.z, n: [0, 1], set: () => { lcl.z = bz1; } },
-        ].map(e => ({ ...e, cost: e.d + (e.n[0] * toCam.x + e.n[1] * toCam.y < 0.15 ? 10 : 0) }))
-         .sort((a, z) => a.cost - z.cost);
-        exits[0].set();
-        moveNode(i, lcl.clone().applyMatrix4(M));
-      }
-    }
-    // hidden behind the lid: slide round to the camera's side of the laptop
-    if (budHidden(b)) {
-      lcl.copy(sim.pos[b.H]).applyMatrix4(inv);
-      const goal = new THREE.Vector3(c.x + toCam.x * (allBox.max.x - c.x + BUD_MARGIN * 3), lcl.y, c.z + toCam.y * (allBox.max.z - c.z + BUD_MARGIN * 3));
-      lcl.lerp(goal, 1 - Math.pow(0.004, dt));    // ~1 s to slide back into view, at any frame rate
-      moveNode(b.H, lcl.clone().applyMatrix4(M));
-    }
-    // stay on the desk top
-    const p = sim.pos[b.H].clone();
-    p.x = Math.min(DESK.right - 0.09, Math.max(DESK.left + 0.04, p.x));
-    p.z = Math.min(DESK.front - 0.03, Math.max(DESK.back + 0.04, p.z));
-    if (!p.equals(sim.pos[b.H])) moveNode(b.H, p);
+  const bx0 = allBox.min.x - PIECE_MARGIN, bx1 = allBox.max.x + PIECE_MARGIN;
+  const bz0 = allBox.min.z - PIECE_MARGIN, bz1 = allBox.max.z + PIECE_MARGIN;
+  lcl.copy(p).applyMatrix4(allInv);
+  if (lcl.x > bx0 && lcl.x < bx1 && lcl.z > bz0 && lcl.z < bz1) {
+    const exits = [
+      { d: lcl.x - bx0, n: [-1, 0], set: () => { lcl.x = bx0; } },
+      { d: bx1 - lcl.x, n: [1, 0], set: () => { lcl.x = bx1; } },
+      { d: lcl.z - bz0, n: [0, -1], set: () => { lcl.z = bz0; } },
+      { d: bz1 - lcl.z, n: [0, 1], set: () => { lcl.z = bz1; } },
+    ].map(e => ({ ...e, cost: e.d + (e.n[0] * toCam.x + e.n[1] * toCam.y < 0.15 ? 10 : 0) }))
+     .sort((a, z) => a.cost - z.cost);
+    exits[0].set();
+    p.copy(lcl.applyMatrix4(laptop.matrixWorld));
   }
+  p.x = Math.min(DESK.right - 0.1, Math.max(DESK.left + 0.05, p.x));
+  p.z = Math.min(DESK.front - 0.04, Math.max(DESK.back + 0.05, p.z));
+  return p;
 }
-for (let i = 0; i < 240; i++) sim.step(SIM_DT);    // let the cable settle before the reveal
 
-function syncCables(dragK) {
-  const slot = slotPose();
-  for (const b of buds) {
-    let q = freeQuat(b);
-    if (b.snapped) q = b.hold ? b.hold.q : slot.quat;
-    else if (drag?.bud === b) q.slerp(slot.quat, dragK);
-    b.group.position.copy(sim.pos[b.H]);
-    b.group.quaternion.copy(q);
-    b.group.scale.set(BUD_SCALE, BUD_SCALE, BUD_SCALE * b.squash);
-    b.tube.update(b.chain.map(i => sim.pos[i]));
+/** Moves a desk-level point away from the viewer until a piece there isn't covered by the big name. */
+const nameEl = document.querySelector('#nameplate h1');
+function clearOfName(p) {
+  const r = nameEl.getBoundingClientRect(), away = photoCam.getWorldDirection(new THREE.Vector3()).setY(0).normalize();
+  const top = r.top, pad = view.h * 0.035;
+  for (let i = 0; i < 60; i++) {
+    const s = toScreen(p, photoCam);
+    if (s.y + pad < top || s.x - pad > r.right) break;
+    p.addScaledVector(away, 0.008);
   }
-  mainTube.update(mainChain.map(i => sim.pos[i]));
-  bead.position.copy(sim.pos[splitNode]);
-  const along = sim.pos[mainChain[mainChain.length - 2]].clone().sub(sim.pos[splitNode]);
-  if (along.lengthSq() > 1e-10) bead.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), along.normalize());
+  return p;
+}
+
+function keepPiecesInView(dt) {
+  allInv.copy(laptop.matrixWorld).invert();
+  const M = laptop.matrixWorld;
+  const camL = photoCam.position.clone().applyMatrix4(allInv);
+  const c = allBox.getCenter(new THREE.Vector3());
+  const toCam = new THREE.Vector2(camL.x - c.x, camL.z - c.z).normalize();
+  for (const t of tiles) {
+    if (t.state !== 'desk') continue;
+    const p = t.mesh.position;
+    pushOutOfFootprint(p).setY(LIE_Y);
+    if (hiddenByLaptop(p)) {                  // behind the lid: slide round to the camera's side
+      lcl.copy(p).applyMatrix4(allInv);
+      const goal = new THREE.Vector3(c.x + toCam.x * (allBox.max.x - c.x + PIECE_MARGIN * 2), lcl.y, c.z + toCam.y * (allBox.max.z - c.z + PIECE_MARGIN * 2));
+      lcl.lerp(goal, 1 - Math.pow(0.004, dt));
+      p.copy(lcl.applyMatrix4(M)).setY(LIE_Y);
+    }
+  }
 }
 
 /* ================================================================== camera framing */
-// Each layout frames a box around the laptop + earbuds; the camera backs off until it fits.
+// Each layout frames a box around the laptop + pieces; the camera backs off until it fits.
 const FRAMES = {
   landscape: { target: new THREE.Vector3(0.0, 0.83, 0.07), dir: new THREE.Vector3(0.30, 0.33, 1), w: 0.80, h: 0.44, fov: 30 },
   portrait: { target: new THREE.Vector3(-0.05, 0.80, 0.11), dir: new THREE.Vector3(0.15, 0.85, 1), w: 0.50, h: 0.4, fov: 40 },
@@ -487,114 +495,203 @@ function fitPhotoCam() {
   photoCam.updateProjectionMatrix();
 }
 
-/* ================================================================== puzzle reveal */
-const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
-const puzzleScene = new THREE.Scene();
-const puzzleCam = new THREE.PerspectiveCamera(30, 1, 1, 10000);
-const frontMat = new THREE.MeshBasicMaterial({ map: rt.texture });
-const sideMat = new THREE.MeshBasicMaterial({ map: rt.texture, color: 0x555a62 });
-const backMat = new THREE.MeshBasicMaterial({ color: 0x15171b });
-const SEAM_DARK = 0.3, SEAM_LIGHT = 0.1;
-const seamDark = new THREE.LineBasicMaterial({ color: 0x000000, transparent: true, opacity: SEAM_DARK });
-const seamLight = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: SEAM_LIGHT });
-const backdrop = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: rt.texture }));
-backdrop.visible = false;
-puzzleScene.add(backdrop);
+/* ================================================================== intro */
+// The laptop spins in and settles facing forward; then plain black pieces float in from every
+// direction and lock together into a blank screen. Two drift down onto the desk instead.
+const INTRO = { spin: 3.6, turns: 1.25, fly: 2.6, spread: 2.2 };
+const randQuat = () => new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.random() * 6.3, Math.random() * 6.3, Math.random() * 6.3));
+const floatEase = k => 1 - Math.pow(1 - k, 2.4);     // already moving off-screen, drifting softly to a stop
 
-let pieces = [];
-let puzzleActive = true;
-let puzzleSolvedAt = null;      // the puzzle stays in pieces until an earbud fills the hole
-let puzzleT0 = 0;
-
-function fitPuzzle() {
-  const dist = (view.h / 2) / Math.tan(THREE.MathUtils.degToRad(puzzleCam.fov / 2));
-  puzzleCam.aspect = view.w / view.h;
-  puzzleCam.position.set(view.w / 2, -view.h / 2, dist);
-  puzzleCam.near = dist / 10; puzzleCam.far = dist * 10;
-  puzzleCam.updateProjectionMatrix();
-  const Z = -20, k = (dist - Z) / dist;
-  backdrop.scale.set(view.w * k, view.h * k, 1);
-  backdrop.position.set(view.w / 2, -view.h / 2, Z);
+function startIntro() {
+  for (const t of tiles) clearOfName(t.deskPos);
+  if (reduceMotion) { finishScreen(); for (const t of tiles) landTile(t); onRevealed(); return; }
+  const y1 = LAPTOP_YAW, y0 = LAPTOP_YAW - Math.PI * 2 * INTRO.turns;
+  laptop.rotation.y = y0;
+  tween(INTRO.spin, k => { laptop.rotation.y = y0 + (y1 - y0) * ease.outQuart(k); }, PUZZLE ? startAssembly : onRevealed);
 }
 
-function buildPuzzle(animate) {
-  for (const p of pieces) { p.pivot.traverse(o => o.geometry?.dispose()); puzzleScene.remove(p.pivot); }
-  pieces = [];
-  const target = Math.max(40, Math.min(view.w, view.h) / 13);   // small pieces: ~20 x 12 on a desktop
-  const cols = Math.max(3, Math.round(view.w / target));
-  const rows = Math.max(3, Math.round(view.h / target));
-  const pw = view.w / cols, ph = view.h / rows;
-  const thick = Math.max(4, Math.min(pw, ph) * 0.07);
-  const rnd = () => (Math.random() < 0.5 ? 1 : -1);
-  const vEdge = [...Array(rows)].map(() => [...Array(cols - 1)].map(rnd));
-  const hEdge = [...Array(rows - 1)].map(() => [...Array(cols)].map(rnd));
-
-  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
-    const edges = [
-      r === 0 ? 0 : -hEdge[r - 1][c],
-      c === cols - 1 ? 0 : vEdge[r][c],
-      r === rows - 1 ? 0 : hEdge[r][c],
-      c === 0 ? 0 : -vEdge[r][c - 1],
-    ];
-    const s = jigsawShape(pw, ph, edges);
-    const geo = extrudePiece(s, { depth: thick, curveSegments: 10, bevelEnabled: true, bevelThickness: thick * 0.35, bevelSize: 0, bevelSegments: 2 });
-    const x0 = c * pw, y0 = r * ph;
-    const pos = geo.attributes.position, uv = geo.attributes.uv;
-    for (let i = 0; i < pos.count; i++) uv.setXY(i, (x0 + pos.getX(i)) / view.w, 1 - (y0 - pos.getY(i)) / view.h);
-    const mesh = new THREE.Mesh(geo, [backMat, sideMat, frontMat]);
-    mesh.position.z = -thick * 1.35;
-    const pivot = new THREE.Group();
-    pivot.position.set(x0, -y0, 0);
-    const outline = new THREE.BufferGeometry().setFromPoints(s.getPoints(10));
-    const dark = new THREE.LineLoop(outline, seamDark); dark.position.z = 0.5;
-    const light = new THREE.LineLoop(outline, seamLight); light.position.set(0.75, -0.75, 0.4);
-    pivot.add(mesh, dark, light);
-    puzzleScene.add(pivot);
-    const d = (c / Math.max(1, cols - 1) + r / Math.max(1, rows - 1)) / 2;
-    pieces.push({ pivot, delay: d * WAVE_SPREAD + Math.random() * JITTER, settled: !animate });
-  }
+function floatFrame() {
+  const cam = photoCam;
+  const ty = Math.tan(THREE.MathUtils.degToRad(cam.fov / 2)), tx = ty * cam.aspect;
+  const centre = screenPlane.getWorldPosition(new THREE.Vector3());
+  const d = cam.position.distanceTo(centre);
+  const right = new THREE.Vector3(1, 0, 0).applyQuaternion(cam.quaternion);
+  const up = new THREE.Vector3(0, 1, 0).applyQuaternion(cam.quaternion);
+  const normal = new THREE.Vector3(0, 0, 1).applyQuaternion(screenPlane.getWorldQuaternion(new THREE.Quaternion()));
+  return { centre, right, up, normal, tx: tx * d, ty: ty * d };
 }
 
-const HINGE = new THREE.Vector3(1, 1, 0).normalize();
-function updatePuzzle(now) {
-  const t = now - puzzleT0;
-  let all = true;
-  for (const p of pieces) {
-    if (p.settled) continue;
-    all = false;
-    const k = clamp01((t - p.delay) / FLIP_TIME);
-    p.pivot.visible = k > 0;
-    p.pivot.quaternion.setFromAxisAngle(HINGE, -Math.PI * (1 - ease.outBack(k, 0.9)));
-    if (k >= 1) { p.pivot.quaternion.identity(); p.settled = true; }
+/** A route (world space) from a random point just outside the view, all round the screen, into a slot. */
+function floatRoute(F, slotPos, slotNormal) {
+  const a = Math.random() * Math.PI * 2, s = 1.15 + Math.random() * 0.4;
+  const p0 = F.centre.clone()
+    .addScaledVector(F.right, Math.cos(a) * F.tx * s)
+    .addScaledVector(F.up, Math.sin(a) * F.ty * s)
+    .addScaledVector(F.normal, -0.25 + Math.random() * 0.55);   // some from behind the screen's plane, some from nearer the viewer
+  // a lazy curve: the first control point drifts sideways across the direct line
+  const side = new THREE.Vector3(-Math.sin(a), Math.cos(a), 0);
+  const p1 = p0.clone().lerp(slotPos, 0.45)
+    .addScaledVector(F.right, side.x * (Math.random() - 0.5) * 0.25)
+    .addScaledVector(F.up, side.y * (Math.random() - 0.5) * 0.25)
+    .addScaledVector(slotNormal, 0.08);
+  return { p0, p1, p2: slotPos.clone().addScaledVector(slotNormal, 0.07), p3: slotPos, q0: randQuat() };
+}
+function routePos(P, k, out) {
+  const u = 1 - k;
+  return out.copy(P.p0).multiplyScalar(u * u * u).addScaledVector(P.p1, 3 * u * u * k).addScaledVector(P.p2, 3 * u * k * k).addScaledVector(P.p3, k * k * k);
+}
+
+function startAssembly() {
+  laptop.updateMatrixWorld(true);
+  screenPlane.updateMatrixWorld(true);
+  const F = floatFrame();
+  const inv = screenPlane.matrixWorld.clone().invert();
+  const invQ = screenPlane.getWorldQuaternion(new THREE.Quaternion()).invert();
+  const ident = new THREE.Quaternion(), w = new THREE.Vector3();
+  let landed = 0;
+  for (const p of assembly) {
+    const P = floatRoute(F, screenPlane.localToWorld(p.slotLocal.clone().setZ(0.0001)), F.normal);
+    const q0 = invQ.clone().multiply(P.q0);   // its start tumble, in the screen's frame
+    const p3 = p.slotLocal.clone().setZ(0.0001);
+    tween(INTRO.fly, k => {
+      p.mesh.visible = k > 0;
+      const e = floatEase(k);
+      p.mesh.position.copy(routePos(P, e, w).applyMatrix4(inv));
+      p.mesh.quaternion.slerpQuaternions(q0, ident, ease.inOutCubic(e));
+    }, () => {
+      p.mesh.position.copy(p3); p.mesh.quaternion.identity();
+      if (++landed === assembly.length) finishScreen();
+    }, Math.random() * INTRO.spread);
   }
-  if (!all) return;
-  backdrop.visible = true;
-  if (!revealed) onRevealed();                 // pieces are down: the desk is playable while still puzzled
-  if (puzzleSolvedAt === null) return;
-  const f = clamp01((now - puzzleSolvedAt) / SEAM_FADE);
-  seamDark.opacity = SEAM_DARK * (1 - f);
-  seamLight.opacity = SEAM_LIGHT * (1 - f);
-  if (f >= 1) puzzleActive = false;
+  tiles.forEach((t, i) => floatToDesk(t, F, INTRO.spread * (0.35 + i * 0.3)));
+}
+
+// a missing piece floats in with the rest, then peels away and drifts down onto the desk
+function floatToDesk(t, F, delay) {
+  const slot = slotPose(t);
+  const P = floatRoute(F, slot.pos, slot.normal);
+  const PEEL = 0.5, w = new THREE.Vector3();
+  tween(INTRO.fly * 0.55, k => {
+    t.mesh.visible = k > 0;
+    const e = floatEase(k) * PEEL;
+    t.mesh.position.copy(routePos(P, e, w));
+    t.mesh.quaternion.slerpQuaternions(P.q0, slot.quat, ease.inOutCubic(e));
+  }, () => {
+    const a = t.mesh.position.clone(), qa = t.mesh.quaternion.clone(), qb = deskQuat(t.yaw);
+    tween(1.3, k => {
+      const h = ease.inOutSine(k), y = ease.inOutCubic(k);
+      t.mesh.position.set(a.x + (t.deskPos.x - a.x) * h, a.y + (LIE_Y - a.y) * y, a.z + (t.deskPos.z - a.z) * h);
+      t.mesh.quaternion.slerpQuaternions(qa, qb, ease.inOutCubic(k));
+    }, () => {
+      landTile(t);
+      if (tiles.every(x => x.state === 'desk') && screenBuilt) onRevealed();
+    });
+  }, delay);
+}
+
+function landTile(t) {
+  t.mesh.visible = true;
+  t.mesh.position.copy(t.deskPos);
+  t.mesh.quaternion.copy(deskQuat(t.yaw));
+  t.state = 'desk';
+}
+
+let screenBuilt = false, solved = !PUZZLE;
+function finishScreen() {
+  // the black pieces stay where they are; the two gaps open up
+  for (const p of assembly) { p.mesh.visible = true; p.mesh.position.copy(p.slotLocal).setZ(0.0001); p.mesh.quaternion.identity(); }
+  for (const t of tiles) t.hole.visible = true;
+  screenBuilt = true;
+  if (tiles.every(x => x.state === 'desk')) onRevealed();
+}
+
+/* Every piece is in: they all flip and spin at speed, rippling out from the last one placed, and come
+   to rest showing the hero page. A seamless sheet of the page then fades in over them. */
+const FLIP = { dur: 1.9, ripple: 0.6, settle: 0.35, zoomAt: 1.0 };
+const sheet = new THREE.Mesh(new THREE.PlaneGeometry(SW, SH),
+  new THREE.MeshBasicMaterial({ map: screen.texture, color: pieceLit.color, transparent: true, opacity: 0, depthWrite: false }));
+sheet.position.z = 0.0004;
+sheet.visible = false;
+screenPlane.add(sheet);
+const Z_AXIS = new THREE.Vector3(0, 0, 1);
+
+function revealScreen(lastPlaced) {
+  solved = true;
+  mode = 'solving';                           // no dragging while it resolves
+  if (reduceMotion) { settleScreen(); zoomIn(); return; }
+  const all = [...assembly, ...tiles], spinQ = new THREE.Quaternion();
+  let resting = 0;
+  for (const p of all) {
+    const a = Math.random() * Math.PI * 2, axis = new THREE.Vector3(Math.cos(a), Math.sin(a), 0);
+    const flips = 4 + (Math.random() * 3 | 0), spins = (Math.random() < 0.5 ? -1 : 1) * (1 + (Math.random() * 2 | 0));
+    const delay = p.slotLocal.distanceTo(lastPlaced.slotLocal) / SW * FLIP.ripple + Math.random() * 0.1;
+    let lit = false;
+    tween(FLIP.dur, k => {
+      const e = 1 - Math.pow(1 - k, 2.6), angle = e * flips * Math.PI * 2;
+      // clear of the display while it turns, flush again for the last quarter turn
+      const near = Math.min(1, e * flips * 4, (1 - e) * flips * 4);
+      p.mesh.position.copy(p.slotLocal).setZ(0.0001 + 0.02 * near * (2 - near));
+      p.mesh.quaternion.setFromAxisAngle(axis, angle).multiply(spinQ.setFromAxisAngle(Z_AXIS, e * spins * Math.PI * 2));
+      // the face changes from black to the page while it's turned away
+      if (!lit && ((k > 0.15 && Math.cos(angle) < 0) || k > 0.6)) { lit = true; p.mesh.material = [pieceBack, pieceSide, pieceLit]; }
+    }, () => {
+      p.mesh.position.copy(p.slotLocal).setZ(0.0001);
+      p.mesh.quaternion.identity();
+      if (++resting < all.length || settled) return;
+      sheet.visible = true;
+      tween(FLIP.settle, k => { sheet.material.opacity = ease.inOutSine(k); }, settleScreen);
+    }, delay);
+  }
+  tween(0.01, () => {}, zoomIn, FLIP.zoomAt); // zoom in as the pieces slow down
+}
+
+let settled = false;
+/** Swaps the pieces for the single smooth screen they now match. */
+function settleScreen() {
+  if (settled) return;
+  settled = true;
+  for (const p of [...assembly, ...tiles]) p.mesh.visible = false;
+  sheet.visible = false;
+  screenPlane.material.map = screen.texture;
+  screenPlane.material.color.setScalar(SCREEN_BASE);
+  screenPlane.material.needsUpdate = true;
 }
 
 /* ================================================================== interaction */
-let mode = 'desk';           // desk → placed → zooming → model → zooming (back) → desk
+let mode = 'desk';           // desk → solving (pieces flip) → zooming → os → zooming (back) → desk
 let revealed = false;
 const raycaster = new THREE.Raycaster();
 const ndc = new THREE.Vector2();
 const pointer = { x: 0, y: 0 };
-let drag = null;             // carrying an earbud
+let drag = null;             // carrying a piece
 let spin = null;             // turning the laptop
-// the cable is plugged into the laptop, so it turns up to 120° either way rather than winding the cable round itself
-const YAW_RANGE = 2.1;
-function clampYaw(y) {
-  const c = Math.min(LAPTOP_YAW + YAW_RANGE, Math.max(LAPTOP_YAW - YAW_RANGE, y));
-  if (c !== y) yawVel = 0;
-  return c;
+// Spinning works like grabbing a turntable: the point under the cursor on the desk turns around the
+// laptop's centre, so circling the mouse keeps it spinning. No limit on how far it turns.
+const spinPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -deskTop);
+const spinHit = new THREE.Vector3();
+function spinDelta(e) {
+  const dxPx = e.clientX - spin.lastX;
+  spin.lastX = e.clientX;
+  const hit = raycaster.ray.intersectPlane(spinPlane, spinHit);
+  if (!hit) { spin.ang = null; return dxPx * 0.0065; }        // above the horizon: plain sideways drag
+  const dx = hit.x - laptop.position.x, dz = hit.z - laptop.position.z;
+  const ang = Math.atan2(dx, dz), r = Math.hypot(dx, dz);
+  let d = dxPx * 0.0065;
+  if (spin.ang != null) {
+    let da = ang - spin.ang;
+    da = ((da + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
+    const w = clamp01((r - 0.05) / 0.12);                      // right at the centre the angle is unreliable
+    d = da * w + d * (1 - w);
+    // far from the laptop a big drag is only a small angle, so keep a minimum speed
+    const floor = Math.abs(dxPx) * 0.004;
+    if (d !== 0 && Math.abs(d) < floor) d = Math.sign(d) * floor;
+  }
+  spin.ang = ang;
+  return d;
 }
 let yawVel = 0;
 
-function onRevealed() { revealed = true; hintEl.classList.add('show'); }
+function onRevealed() { if (revealed) return; revealed = true; hintEl.classList.add('show'); }
 
 function toScreen(v, cam = activeCam) {
   const p = v.clone().project(cam);
@@ -606,25 +703,36 @@ function setRay(e) {
   ndc.set(pointer.x / view.w * 2 - 1, -(pointer.y / view.h) * 2 + 1);
   raycaster.setFromCamera(ndc, activeCam);
 }
-function budUnderPointer() {
-  const hit = raycaster.intersectObjects(buds.map(b => b.group.userData.hit), false)[0];
-  return hit && buds.find(b => b.group.userData.hit === hit.object && !b.snapped);
+function pieceUnderPointer() {
+  const free = tiles.filter(t => t.state === 'desk');
+  const hit = raycaster.intersectObjects(free.map(t => t.mesh), false)[0];
+  return hit && free.find(t => t.mesh === hit.object);
 }
-const liftPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -(deskTop + 0.045));
+function screenUnderPointer() {
+  const hit = raycaster.intersectObject(screenPlane, false)[0];
+  return hit ? { px: hit.uv.x * CW, py: (1 - hit.uv.y) * CH } : null;
+}
+const liftPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -(deskTop + 0.04));
 
 canvas.addEventListener('pointerdown', e => {
-  if (!revealed || mode !== 'desk') return;
   setRay(e);
+  if (mode === 'os') {
+    const s = screenUnderPointer();
+    os.pointer(s?.px, s?.py, 'click');
+    return;
+  }
+  if (!revealed || mode !== 'desk') return;
   canvas.setPointerCapture(e.pointerId);
-  const bud = budUnderPointer();
-  if (bud) {
-    const s = toScreen(sim.pos[bud.H]), goal = toScreen(slotPose().pos);
-    drag = { bud, d0: Math.max(60, Math.hypot(goal.x - s.x, goal.y - s.y)), k: 0 };
-    sim.pin[bud.H] = true;
+  const t = pieceUnderPointer();
+  if (t) {
+    const s = toScreen(t.mesh.position), goal = toScreen(slotPose(t).pos);
+    drag = { t, d0: Math.max(60, Math.hypot(goal.x - s.x, goal.y - s.y)), k: 0, q0: t.mesh.quaternion.clone() };
+    t.state = 'drag';
     yawVel = 0;
     hintEl.classList.remove('show');
-  } else {
-    spin = { last: e.clientX };
+  } else {                                    // a drag spins the laptop; a click on the screen (see endPointer) opens it
+    spin = { lastX: e.clientX, ang: null, x0: e.clientX, y0: e.clientY, onScreen: placedCount === tiles.length && !!screenUnderPointer(), moved: false };
+    spinDelta(e);
     yawVel = 0;
   }
   canvas.style.cursor = 'grabbing';
@@ -632,88 +740,139 @@ canvas.addEventListener('pointerdown', e => {
 
 canvas.addEventListener('pointermove', e => {
   setRay(e);
+  if (mode === 'os') {
+    const s = screenUnderPointer();
+    canvas.style.cursor = os.pointer(s?.px, s?.py, 'move') ? 'pointer' : '';
+    return;
+  }
   if (spin) {
-    yawVel = (e.clientX - spin.last) * 0.0065;
-    spin.last = e.clientX;
-    laptop.rotation.y = clampYaw(laptop.rotation.y + yawVel);
+    if (!spin.moved && spin.onScreen && Math.hypot(e.clientX - spin.x0, e.clientY - spin.y0) < 6) return;
+    spin.moved = true;
+    yawVel = spinDelta(e);
+    laptop.rotation.y += yawVel;
     return;
   }
   if (!drag) {
-    if (mode === 'desk' && revealed) canvas.style.cursor = budUnderPointer() ? 'grab' : '';
+    if (mode === 'desk' && revealed) {
+      const s = placedCount === tiles.length && screenUnderPointer();
+      canvas.style.cursor = pieceUnderPointer() ? 'grab' : s ? 'pointer' : 'grab';
+    }
     return;
   }
-  // The bud stays under the cursor: carried just above the desk, and as it nears the hole
-  // it moves onto a plane in front of the screen and turns to match the cut-out.
-  const slot = slotPose(), goal = toScreen(slot.pos);
-  const near = holeFilled ? 0 : 1 - clamp01(Math.hypot(pointer.x - goal.x, pointer.y - goal.y) / drag.d0);
-  const k = ease.inOutCubic(near);
+  // The piece stays under the cursor: carried above the desk, and as it nears its hole it moves
+  // onto a plane just in front of the screen and turns to face out of it.
+  const { t } = drag;
+  const slot = slotPose(t), goal = toScreen(slot.pos);
+  const k = ease.inOutCubic(1 - clamp01(Math.hypot(pointer.x - goal.x, pointer.y - goal.y) / drag.d0));
   const front = new THREE.Plane().setFromNormalAndCoplanarPoint(slot.normal, slot.pos.clone().addScaledVector(slot.normal, 0.012));
   const a0 = raycaster.ray.intersectPlane(liftPlane, new THREE.Vector3());
   const b0 = raycaster.ray.intersectPlane(front, new THREE.Vector3());
   const a = a0 ?? b0, b = b0 ?? a0;
   if (!a) return;
-  sim.pos[drag.bud.H].lerpVectors(a, b, k);
+  // Over the laptop the desk-height point falls behind the screen, so ride the plane in front of it
+  // instead (the two meet where the planes cross, so the switch is seamless).
+  const inFront = front.distanceToPoint(a) >= 0;
+  if (inFront) t.mesh.position.lerpVectors(a, b, k); else t.mesh.position.copy(b);
+  t.mesh.quaternion.slerpQuaternions(drag.q0, slot.quat, k);
   drag.k = k;
 });
 
-function endPointer() {
+let wheelAcc = 0;
+canvas.addEventListener('wheel', e => {
+  if (mode !== 'os') return;
+  e.preventDefault();
+  wheelAcc += e.deltaY;
+  while (Math.abs(wheelAcc) >= 80) { os.wheel(Math.sign(wheelAcc)); wheelAcc -= Math.sign(wheelAcc) * 80; }
+}, { passive: false });
+
+window.addEventListener('keydown', e => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (mode === 'desk' && revealed && placedCount === tiles.length && (e.key === 'Enter' || e.key === ' ') && !e.target.closest?.('a')) { e.preventDefault(); zoomIn(); }
+  else if (mode === 'os') { if (os.key(e)) e.preventDefault(); }
+  else if ((mode === 'detail' || (mode === 'opening' && wantDetail)) && ['Escape', 'Backspace', 'ArrowLeft'].includes(e.key)) { e.preventDefault(); if (!e.repeat) leaveDetail(); }
+});
+
+function endPointer(e) {
+  if (mode === 'os') return;
   canvas.style.cursor = '';
-  if (spin) { spin = null; return; }
-  if (!drag) return;
-  const { bud } = drag;
-  const slot = slotPose();
-  const s = toScreen(sim.pos[bud.H]), goal = toScreen(slot.pos);
-  if (!holeFilled && Math.hypot(s.x - goal.x, s.y - goal.y) < Math.max(26, drag.d0 * 0.16)) {
-    plugIn(bud, drag.k);
-  } else {
-    sim.pin[bud.H] = false;                 // let go: it drops back to the desk
-    setTimeout(() => { if (!holeFilled && mode === 'desk') hintEl.classList.add('show'); }, 1500);
+  if (spin) {
+    const click = spin.onScreen && !spin.moved && e.type === 'pointerup';
+    spin = null;
+    if (click) {
+      zoomIn();                               // only moves closer: nothing on the screen is chosen
+    }
+    return;
   }
+  if (!drag) return;
+  const { t } = drag;
+  const s = toScreen(t.mesh.position), goal = toScreen(slotPose(t).pos);
+  if (Math.hypot(s.x - goal.x, s.y - goal.y) < Math.max(40, drag.d0 * 0.22)) placePiece(t);
+  else dropPiece(t);
   drag = null;
 }
 canvas.addEventListener('pointerup', endPointer);
 canvas.addEventListener('pointercancel', endPointer);
 
-function plugIn(bud, k) {
-  mode = 'placed';
-  holeFilled = true;
-  bud.snapped = true;
-  const p0 = sim.pos[bud.H].clone();
-  const q0 = freeQuat(bud).slerp(slotPose().quat, k);
-  bud.hold = { q: q0.clone() };
-  tween(0.45, t => {
-    const e = ease.outCubic(t), slot = slotPose();
-    sim.pos[bud.H].lerpVectors(p0, slot.pos, e);
-    bud.hold.q.slerpQuaternions(q0, slot.quat, e);
-    bud.squash = 1 - (1 - SNAP_SQUASH) * ease.inOutCubic(clamp01((t - 0.4) / 0.6));
+function dropPiece(t) {
+  t.state = 'falling';
+  const p0 = t.mesh.position.clone(), q0 = t.mesh.quaternion.clone();
+  const p1 = pushOutOfFootprint(clearOfName(pushOutOfFootprint(p0.clone()).setY(LIE_Y))).setY(LIE_Y), q1 = deskQuat(t.yaw);   // never lands on or behind the laptop
+  tween(0.35, k => {
+    const e = ease.outCubic(k);
+    t.mesh.position.lerpVectors(p0, p1, e);
+    t.mesh.quaternion.slerpQuaternions(q0, q1, e);
   }, () => {
-    bud.hold = null;
-    hole.visible = false;
-    flashScreen();
-    puzzleSolvedAt = performance.now() / 1000;   // seams melt away, then we fly in
-    setTimeout(zoomIn, (SEAM_FADE + 0.3) * 1000);
+    t.state = 'desk';
+    setTimeout(() => { if (placedCount < tiles.length && mode === 'desk' && !drag) hintEl.classList.add('show'); }, 1500);
   });
 }
 
-function flashScreen() {
-  const m = screenPlane.material, base = m.color.r;
-  tween(0.6, k => m.color.setScalar(base * (1 + 0.3 * Math.sin(k * Math.PI))), () => m.color.setScalar(base));
+function placePiece(t) {
+  t.state = 'snapping';
+  const p0 = t.mesh.position.clone(), q0 = t.mesh.quaternion.clone();
+  tween(0.4, k => {
+    const e = ease.outCubic(k), slot = slotPose(t);
+    t.mesh.position.lerpVectors(p0, slot.pos, e);
+    t.mesh.quaternion.slerpQuaternions(q0, slot.quat, e);
+  }, () => {
+    t.state = 'placed';
+    screenPlane.attach(t.mesh);               // from now on it turns with the laptop
+    t.mesh.position.copy(t.slotLocal).setZ(0.0001);
+    t.mesh.quaternion.identity();
+    t.hole.visible = false;
+    placedCount++;
+    if (placedCount === tiles.length) revealScreen(t); else setTimeout(() => { if (mode === 'desk' && !drag) hintEl.classList.add('show'); }, 1200);
+  });
 }
 
-/* ---------- zoom into the screen, then a free 3D model ---------- */
+
+/* ---------- zoom into the screen, which decodes into the portfolio ---------- */
 const flyCam = new THREE.PerspectiveCamera();
-let controls = null;
-let screenCentre = new THREE.Vector3();
+
+const os = createOS(CW, CH, PROFILE, SECTIONS, { onExit: () => leaveScreen(), onDetail: (item, i) => openDetail(item, i) });
+
+// the idle screen's points, lying just over the display
+const cloud = createCloud({ SW, SH, CW, CH });
+if (!PUZZLE) screenPlane.add(cloud.points);
+const detail = createDetail(renderer, { reduceMotion, onBack: () => leaveDetail() });
+
+function showNavigation() {
+  cloud.setText(os.menuLines());
+  os.fade(0);
+  os.start(null, { instant: true });
+  setScreenMode(true);
+}
 
 function screenFillPose(cam) {
-  const slot = slotPose();
-  screenCentre = screenPlane.getWorldPosition(new THREE.Vector3());
-  const up = new THREE.Vector3(0, 1, 0).applyQuaternion(slot.quat);
+  screenPlane.updateWorldMatrix(true, false);
+  const quat = screenPlane.getWorldQuaternion(new THREE.Quaternion());
+  const normal = new THREE.Vector3(0, 0, 1).applyQuaternion(quat);
+  const centre = screenPlane.getWorldPosition(new THREE.Vector3());
+  const up = new THREE.Vector3(0, 1, 0).applyQuaternion(quat);
   const t = Math.tan(THREE.MathUtils.degToRad(cam.fov / 2));
-  const dist = Math.max(SH / 2 / t, SW / 2 / (t * cam.aspect)) * 1.06;
-  const pos = screenCentre.clone().addScaledVector(slot.normal, dist);
-  const quat = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(pos, screenCentre, up));
-  return { pos, quat, dist };
+  const dist = Math.max(SH / 2 / t, SW / 2 / (t * cam.aspect)) * 1.04;
+  const pos = centre.clone().addScaledVector(normal, dist);
+  return { pos, quat: new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(pos, centre, up)) };
 }
 
 function fly(toPos, toQuat, dur, done) {
@@ -725,39 +884,117 @@ function fly(toPos, toQuat, dur, done) {
   }, done);
 }
 
+function setScreenMode(osOn) {
+  settleScreen();                             // in case the flip was cut short (e.g. a background tab)
+  screenPlane.material.map = osOn ? os.texture : screen.texture;
+  screenPlane.material.needsUpdate = true;
+}
+
 function zoomIn() {
+  if (mode !== 'desk' && mode !== 'solving') return;
   mode = 'zooming';
+  document.body.classList.add('zoomed');
   yawVel = 0;
+  hintEl.classList.remove('show');
+  canvas.style.cursor = '';
   flyCam.copy(photoCam);
   activeCam = flyCam;
   const end = screenFillPose(flyCam);
+  if (!PUZZLE) {
+    // the points unroll into the menu as the screen comes closer, then the crisp menu takes over
+    fly(end.pos, end.quat, 1.9);
+    tween(2.3, k => { cloud.morph = k; }, () => {
+      tween(0.4, k => { os.fade(k); cloud.alpha = 1 - k; }, () => { mode = 'os'; setTimeout(detail.prepare, 200); });
+    });
+    return;
+  }
+  // the hero page fills the view, then a band of digits sweeps down it, turning it into the navigable screen
   fly(end.pos, end.quat, 2.2, () => {
-    mode = 'model';
-    controls = new OrbitControls(flyCam, canvas);
-    controls.target.copy(screenCentre);
-    controls.enableDamping = true;
-    controls.enablePan = false;
-    controls.minDistance = end.dist * 0.6;
-    controls.maxDistance = end.dist * 5;
-    controls.update();
-    backBtn.classList.add('show');
+    mode = 'os';
+    os.start(screen.canvas);
+    setScreenMode(true);
   });
 }
 
-backBtn.addEventListener('click', () => {
-  if (mode !== 'model') return;
+function leaveScreen() {
+  if (mode !== 'os') return;
   mode = 'zooming';
-  backBtn.classList.remove('show');
-  controls.dispose(); controls = null;
-  fly(photoCam.position, photoCam.quaternion, 1.8, () => { mode = 'desk'; activeCam = photoCam; });
+  document.body.classList.remove('zoomed');
+  canvas.style.cursor = '';
+  const landed = () => { mode = 'desk'; activeCam = photoCam; };
+  if (PUZZLE) { os.stop(); setScreenMode(false); fly(photoCam.position, photoCam.quaternion, 1.6, landed); return; }
+  cloud.morph = 1;
+  tween(0.3, k => { os.fade(1 - k); cloud.alpha = k; }, () => {
+    os.home();
+    tween(1.9, k => { cloud.morph = 1 - k; });
+    fly(photoCam.position, photoCam.quaternion, 1.9, landed);
+  });
+}
+
+/* ---------- a company's own page ---------- */
+// The camera pushes through the laptop's screen while everything on the desk goes dark; the title makes
+// its own way to the page's corner (see detail.js). Back runs it all in reverse.
+const dark = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.MeshBasicMaterial({ color: 0x07080a, transparent: true, opacity: 0, depthTest: false, depthWrite: false }));
+dark.position.z = -0.5;
+const darkScene = new THREE.Scene().add(dark);
+let detailItem = null, wantDetail = false;
+
+/** A point on the screen's canvas, in page pixels, when the camera is at rest in front of the screen. */
+function titleOnPage(i) {
+  const t = os.titleAt(i), cam = flyCam.clone(), pose = screenFillPose(cam);
+  cam.position.copy(pose.pos); cam.quaternion.copy(pose.quat); cam.updateMatrixWorld(true);
+  const at = (x, y) => toScreen(screenPlane.localToWorld(pxToPlane(x, y)), cam);
+  const a = at(t.x, t.y), b = at(t.x + 100, t.y);
+  return { x: a.x, y: a.y, size: t.size * (b.x - a.x) / 100 };
+}
+function pushThrough(from, to, dur, done) {
+  const pose = screenFillPose(flyCam), normal = new THREE.Vector3(0, 0, 1).applyQuaternion(pose.quat);
+  const near = pose.pos.distanceTo(screenPlane.getWorldPosition(new THREE.Vector3())) * 0.45;
+  tween(dur, k => {
+    const e = from + (to - from) * ease.inOutCubic(k);
+    flyCam.position.copy(pose.pos).addScaledVector(normal, -near * e);
+    dark.material.opacity = clamp01(e * 1.25);
+  }, done);
+}
+
+function openDetail(item, i) {
+  if (mode !== 'os') return;
+  detailItem = { item, i };
+  history.pushState({ detail: true }, '');                // so the browser's Back button closes it, too
+  showDetail();
+}
+function showDetail() {
+  mode = 'opening'; wantDetail = true;
+  canvas.style.cursor = '';
+  detail.open(detailItem.item, titleOnPage(detailItem.i));
+  os.lift(detailItem.i);
+  document.body.classList.add('reading');
+  pushThrough(0, 1, 1.0, () => { mode = 'detail'; if (!wantDetail) hideDetail(); });
+}
+function hideDetail() {
+  mode = 'closing'; wantDetail = false;
+  document.body.classList.remove('reading');
+  detail.close(titleOnPage(detailItem.i), () => {
+    os.lift(-1); os.update(0);
+    mode = 'os';
+    if (wantDetail) showDetail();
+  });
+  pushThrough(1, 0, 0.8);
+}
+function leaveDetail() { if (wantDetail) { wantDetail = false; history.back(); } }   // → popstate
+if (history.state?.detail) history.replaceState(null, '');                                 // reloaded while reading
+window.addEventListener('popstate', e => {
+  wantDetail = !!e.state?.detail;
+  if (!wantDetail && mode === 'detail') hideDetail();
+  else if (wantDetail && mode === 'os' && detailItem) showDetail();
+  // mid-flight, the transition checks wantDetail when it finishes
 });
 
 // read-only hook for automated tests
 window.__desk = {
   state: () => ({
-    mode, revealed, holeFilled, puzzleActive, pieces: pieces.length, yaw: laptop.rotation.y,
-    buds: buds.map(b => toScreen(sim.pos[b.H])), budsVisible: buds.map(b => !budHidden(b)),
-    piece: toScreen(sim.pos[buds[1].H]), slot: toScreen(slotPose().pos),
+    mode, revealed, placed: placedCount, screenBuilt, yaw: laptop.rotation.y, os: os.state,
+    morph: cloud.morph, pieces: tiles.map(t => ({ state: t.state, at: toScreen(t.mesh.getWorldPosition(new THREE.Vector3())), slot: toScreen(slotPose(t).pos), hidden: t.state === 'desk' && hiddenByLaptop(t.mesh.position) })),
   }),
 };
 
@@ -767,58 +1004,63 @@ function resize() {
   view.w = rect.width; view.h = rect.height;
   const dpr = renderer.getPixelRatio();
   renderer.setSize(view.w, view.h, false);
-  rt.setSize(Math.round(view.w * dpr), Math.round(view.h * dpr));
   bgMat.uniforms.uRes.value.set(view.w * dpr, view.h * dpr);
   fitPhotoCam();
   if (activeCam === flyCam) { flyCam.aspect = view.w / view.h; flyCam.updateProjectionMatrix(); }
-  fitPuzzle();
+  if (mode === 'os') { const p = screenFillPose(flyCam); flyCam.position.copy(p.pos); flyCam.quaternion.copy(p.quat); }
+  detail.resize(view.w, view.h);
 }
-let resizeTimer;
-window.addEventListener('resize', () => {
-  resize();
-  clearTimeout(resizeTimer);
-  if (puzzleActive) resizeTimer = setTimeout(() => buildPuzzle(false), 120);
-});
+window.addEventListener('resize', resize);
 
 resize();
-buildPuzzle(true);
+if (!PUZZLE) showNavigation();
 document.getElementById('loader').classList.add('done');
-puzzleT0 = performance.now() / 1000;
+startIntro();
 
-let last = performance.now() / 1000;
+let last = performance.now() / 1000, firstFrames = 3;
+const screenNormalW = new THREE.Vector3(), screenQuatW = new THREE.Quaternion(), screenPosW = new THREE.Vector3();
 renderer.setAnimationLoop(() => {
   const now = performance.now() / 1000;
   const raw = now - last; last = now;
   runTweens(now);
-  screen.update(Math.min(0.5, raw), !reduceMotion);
+  if (PUZZLE && solved && mode !== 'os') screen.update(Math.min(0.5, raw), !reduceMotion);
   bgMat.uniforms.uTime.value = now;
 
   if (!spin && Math.abs(yawVel) > 1e-5) {                     // spin inertia (frame-rate independent)
     const f = Math.min(raw, 0.1) * 60;
-    laptop.rotation.y = clampYaw(laptop.rotation.y + yawVel * f);
+    laptop.rotation.y += yawVel * f;
     yawVel *= Math.pow(0.92, f);
   }
   laptop.updateMatrixWorld(true);
-  stepPhysics(Math.min(raw, 1 / 20));
-  syncCables(drag?.k ?? 0);
-  if (!holeFilled) holeEdgeMat.color.setHSL(0.62, 1, 0.38 + 0.2 * (Math.sin(now * 3) * 0.5 + 0.5));   // the hole's rim pulses blue
-  controls?.update();
-
-  const draw3d = target => {
-    renderer.setRenderTarget(target);
-    renderer.clear();
-    renderer.render(bgScene, bgCam);
-    renderer.clearDepth();
-    renderer.render(scene3d, activeCam);
-  };
-  if (puzzleActive) {
-    updatePuzzle(now);
-    draw3d(rt);
+  // lines draw from both sides, so the screen's outlines are hidden when it faces away from the camera
+  const facing = screenNormalW.set(0, 0, 1).applyQuaternion(screenPlane.getWorldQuaternion(screenQuatW))
+    .dot(activeCam.position.clone().sub(screenPlane.getWorldPosition(screenPosW))) > 0;
+  seams.visible = facing && screenBuilt && !solved;
+  keepPiecesInView(Math.min(raw, 1 / 20));
+  if (!solved) {                                              // the gaps pulse gently
+    const p = reduceMotion ? 0.7 : 0.5 + 0.5 * Math.sin(now * 2.6);
+    holeFill.color.setRGB(0.012 + 0.012 * p, 0.04 + 0.06 * p, 0.17 + 0.25 * p);
+    holeRim.color.setRGB(0.1 + 0.15 * p, 0.28 + 0.25 * p, 1);
+  }
+  if (mode === 'detail') {                                    // the desk is out of sight: only the page's figure is drawn
     renderer.setRenderTarget(null);
     renderer.clear();
-    renderer.render(puzzleScene, puzzleCam);
-  } else {
-    draw3d(null);
+    renderer.render(darkScene, bgCam);
+    detail.update(Math.min(0.1, raw));
+    detail.render();
+    return;
   }
+  os.update(Math.min(0.1, raw));
+  if (!reduceMotion) cloud.update(Math.min(0.1, raw));
 
+  renderer.shadowMap.needsUpdate = tweens.length > 0 || !!drag || !!spin || Math.abs(yawVel) > 1e-5 || firstFrames-- > 0;
+  renderer.clear();
+  renderer.render(bgScene, bgCam);
+  renderer.clearDepth();
+  renderer.render(scene3d, activeCam);
+  if (dark.material.opacity > 0) {
+    renderer.render(darkScene, bgCam);
+    detail.update(Math.min(0.1, raw));
+    detail.render();
+  }
 });

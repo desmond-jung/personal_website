@@ -5,15 +5,13 @@ import * as THREE from 'three';
 export const CW = 2048;                       // canvas width (height follows the screen's aspect)
 const M = 56;                                 // page margin
 
-// where the earbud-shaped hole is cut out (canvas px of the earbud head's centre)
-export const HOLE = { cx: 760, cy: 450 };
 
 const CODE = [
-  "// desmond.js: a portfolio, one piece at a time",
+  "// portfolio.js: a portfolio, one piece at a time",
   "import { Board, Piece } from './puzzle';",
   "",
   "const board = new Board({ cols: 12, rows: 8 });",
-  "const me = { name: 'Desmond Jung', coffee: Infinity };",
+  "const me = { role: 'developer', coffee: Infinity };",
   "",
   "export async function assemble(pieces) {",
   "  for (const piece of pieces) {",
@@ -34,7 +32,7 @@ const CODE = [
   "",
   "export function render(scene) {",
   "  scene.add(new Laptop({ lid: 112, screen: 'live' }));",
-  "  scene.add(new Earbuds({ missing: 'screen' }));",
+  "  scene.add(new Pieces({ missing: 3, on: 'desk' }));",
   "  return scene.render();",
   "}",
   "",
@@ -114,7 +112,7 @@ class Typist {
   }
 }
 
-export function createScreen(CH, name = 'desmond jung') {
+export function createScreen(CH, title = 'hello, world') {
   const canvas = document.createElement('canvas');
   canvas.width = CW; canvas.height = CH;
   const g = canvas.getContext('2d');
@@ -124,17 +122,17 @@ export function createScreen(CH, name = 'desmond jung') {
 
   const layer = () => { const c = document.createElement('canvas'); c.width = CW; c.height = CH; return [c, c.getContext('2d')]; };
   const ink = '#f2f4f7';
-  const nameBase = CH - 64;
+  const titleBase = CH - 64;
 
-  /* ---------- over layer: nav, tagline, label, giant name ---------- */
+  /* ---------- over layer: nav, tagline, label, giant title ---------- */
   const [over, o] = layer();
   o.textBaseline = 'alphabetic';
-  // small blue mark + name
+  // small blue mark + label
   o.fillStyle = ACCENT;
   o.beginPath(); o.roundRect(M, 72, 40, 40, [4, 20, 20, 4]); o.fill();
   o.fillStyle = '#000'; o.fillRect(M, 89, 40, 6);
   o.fillStyle = ink; o.font = '600 30px "Inter Tight", sans-serif';
-  o.fillText(name, M + 56, 104);
+  o.fillText('portfolio', M + 56, 104);
   o.font = '500 28px "Inter Tight", sans-serif';
   o.textAlign = 'center';
   o.fillStyle = 'rgba(242,244,247,0.75)';
@@ -151,20 +149,20 @@ export function createScreen(CH, name = 'desmond jung') {
   const tx = CW * 0.585;
   ['Developer & designer.', 'Building things for the web,', 'one piece at a time.'].forEach((t, i) => o.fillText(t, tx, 330 + i * 48));
   o.fillStyle = 'rgba(242,244,247,0.5)'; o.font = '400 26px "Inter Tight", sans-serif';
-  ["Something's missing from this screen.", 'Plug an earbud in to finish the puzzle.'].forEach((t, i) => o.fillText(t, tx, 520 + i * 36));
+  ['All the pieces are in place.', 'Come take a look around.'].forEach((t, i) => o.fillText(t, tx, 520 + i * 36));
 
   o.fillStyle = 'rgba(242,244,247,0.45)'; o.font = '400 22px "JetBrains Mono", monospace';
-  o.fillText('DEVELOPER · PORTFOLIO', M, nameBase - 330);
-  o.fillStyle = ACCENT; o.fillRect(M + 330, nameBase - 338, 10, 10);
-  o.fillStyle = 'rgba(242,244,247,0.14)'; o.fillRect(M, nameBase - 306, CW - 2 * M, 2);
+  o.fillText('DEVELOPER · PORTFOLIO', M, titleBase - 330);
+  o.fillStyle = ACCENT; o.fillRect(M + 330, titleBase - 338, 10, 10);
+  o.fillStyle = 'rgba(242,244,247,0.14)'; o.fillRect(M, titleBase - 306, CW - 2 * M, 2);
 
-  // giant name, fitted to the width
+  // giant title, fitted to the width
   o.fillStyle = ink;
   let size = 100;
-  const fit = () => { o.font = `800 ${size}px "Inter Tight", sans-serif`; o.letterSpacing = `${-0.055 * size}px`; return o.measureText(name).width; };
+  const fit = () => { o.font = `800 ${size}px "Inter Tight", sans-serif`; o.letterSpacing = `${-0.055 * size}px`; return o.measureText(title).width; };
   size = size * (CW - 2 * M) / fit();
   size = size * (CW - 2 * M) / fit();
-  o.fillText(name, M - size * 0.02, nameBase);
+  o.fillText(title, M - size * 0.02, titleBase);
   o.letterSpacing = '0px';
 
   // the real display: camera notch and rounded top corners
@@ -187,7 +185,7 @@ export function createScreen(CH, name = 'desmond jung') {
         const half = 0.44 + 0.24 * (1 - v * v) + 0.035 * Math.sin(t * 0.7 + v * 3.1);
         let a = Math.min(1, (Math.abs(u) - half) / 0.16);
         if (a <= 0) continue;
-        if (y > nameBase - 330) a *= 0.35;                     // quieter under the big name
+        if (y > titleBase - 330) a *= 0.35;                     // quieter under the big title
         const s = seed[(c * rows + ((r + rows) % rows)) % seed.length];
         if (s < 0.02) { g.fillStyle = ACCENT; a = Math.max(a, 0.8); }
         else g.fillStyle = `rgba(205,211,220,${(0.22 + 0.3 * s) * a})`;
@@ -198,12 +196,12 @@ export function createScreen(CH, name = 'desmond jung') {
 
   /* ---------- code editor ---------- */
   const codeTop = 196, lineH = 44, gutterRight = 118, codeX = 150;
-  const maxLines = Math.floor((nameBase - 380 - codeTop) / lineH);
+  const maxLines = Math.floor((titleBase - 380 - codeTop) / lineH);
   const typist = new Typist(CODE, maxLines);
   // start with most of the editor already written, so the screen shows code at once
   typist.done = CODE.slice(0, maxLines - 2); typist.li = maxLines - 2;
 
-  let blinkOn = true, blinkT = 0, time = 0, sinceDraw = 0;
+  let blinkOn = true, blinkT = 0, time = 0, sinceDraw = 0, pending = false;
   function draw() {
     g.fillStyle = '#030405'; g.fillRect(0, 0, CW, CH);
     dashes(time);
@@ -241,14 +239,14 @@ export function createScreen(CH, name = 'desmond jung') {
   return {
     canvas, texture,
     update(dt, animate = true) {
+      // Redrawing means re-uploading a 2048-px texture, so changes are batched to ~15 redraws a second.
       const typed = typist.update(dt);
-      let dirty = typed;
       blinkT += dt; sinceDraw += dt;
       if (animate) time += dt;
-      if (typed) { blinkOn = true; blinkT = 0; }            // solid cursor while typing
-      else if (blinkT > 0.53) { blinkT = 0; blinkOn = !blinkOn; dirty = true; }
-      if (animate && sinceDraw > 1 / 24) dirty = true;      // the dash field drifts at ~24 fps
-      if (dirty) { sinceDraw = 0; draw(); }
+      if (typed) { blinkOn = true; blinkT = 0; pending = true; }   // solid cursor while typing
+      else if (blinkT > 0.53) { blinkT = 0; blinkOn = !blinkOn; pending = true; }
+      if (animate && sinceDraw > 1 / 12) pending = true;           // the dash field drifts at ~12 fps
+      if (pending && sinceDraw >= 1 / 15) { sinceDraw = 0; pending = false; draw(); }
     },
   };
 }
