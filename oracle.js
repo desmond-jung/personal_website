@@ -1,3 +1,4 @@
+import { LIGHT } from './device.js';
 import * as THREE from 'three';
 import { studio, surface } from './kit.js';
 import { buildCar, WHEEL_R } from './car.js';
@@ -71,7 +72,7 @@ export function createOracle({ renderer, uWords, reduceMotion }) {
   const rolling = [...wheels, ...under.children.filter(o => o.isGroup)];
   const key = new THREE.DirectionalLight(0xe9efff, 2.5);
   key.position.set(2.6, 6, 2.2); key.castShadow = true;
-  key.shadow.mapSize.set(2048, 2048); key.shadow.bias = -0.0004; key.shadow.normalBias = 0.012; key.shadow.radius = 5;
+  key.shadow.mapSize.setScalar(LIGHT ? 1024 : 2048); key.shadow.bias = -0.0004; key.shadow.normalBias = 0.012; key.shadow.radius = 5;
   Object.assign(key.shadow.camera, { left: -3.2, right: 3.2, top: 3.2, bottom: -3.2, near: 1, far: 12 });
   // two hard lights from behind pick the outline out of the dark
   const edge = new THREE.DirectionalLight(0xff3844, 1.3), back = new THREE.DirectionalLight(0x6f9bff, 3.2);

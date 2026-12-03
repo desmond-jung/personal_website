@@ -135,6 +135,7 @@ export function createCloud({ SW, SH, CW, CH }) {
         text[at + 1] = (0.5 - (ink[j + 1] + Math.random() * 2) / CH) * SH;
       }
     });
+    c.width = c.height = 0;                                    // done with it: hand the memory back
     geo.attributes.aText.needsUpdate = true;
   }
 
