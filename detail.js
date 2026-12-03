@@ -1,14 +1,16 @@
 import * as THREE from 'three';
 import { DOT_VERT, DOT_FRAG, trackPixels } from './cloud.js';
-import { createCraft } from './craft.js';
+import { createStage } from './stage.js';
 
 /* The details page. The company's name lifts off the laptop's screen and grows into the page's
    top-left corner while the desk disappears; its story and a slowly turning figure follow. */
 
 const COUNT = 9600;
 const TAU = Math.PI * 2;
+// The page arrives in order: the title flies to its corner, then the story, and only then the visuals.
+const STORY_AT = 0.95, STORY_STEP = 0.14, STORY_TIME = 0.7;     // seconds; the CSS delays on .role match these
 
-/* One abstract figure per company, picked by `visual` in content.js. Each returns a point, about one
+/* One abstract figure of dots per company, picked by `visual` in content.js. Each returns a point, about one
    unit across, for index i of n. */
 const FIGURES = {
   // nested gimbal rings
@@ -86,9 +88,9 @@ export function createDetail(renderer, { reduceMotion = false, onBack } = {}) {
   figure.frustumCulled = false;
   trackPixels(figure);
   scene.add(figure);
-  let form = 0, formTo = 0;
+  let form = 0, formTo = 0, wait = 0, visual = null;         // `visual`: still to come, `wait` seconds from now
 
-  /* ---------- the aircraft (visual: 'craft') ---------- */
+  /* ---------- the models (visual: 'craft' or 'oracle') ---------- */
   // It has its own canvas between the title and the story; the haze behind it is drawn on the main one.
   // The smoke is soft and slow, so it's worked out on a small canvas and stretched; the light on it is done in full.
   const NOISE = `
@@ -128,19 +130,19 @@ export function createDetail(renderer, { reduceMotion = false, onBack } = {}) {
   }));
   haze.frustumCulled = false; haze.renderOrder = -1; haze.visible = false;
   scene.add(haze);
-  let craft = null, flying = false, size = [innerWidth, innerHeight, 1];
-  /** Builds the aircraft and gets it ready to draw; without it, its page shows a figure like the others. */
+  let stage = null, staged = false, size = [innerWidth, innerHeight, 1];
+  /** Builds the models and gets them ready to draw; without them, their pages show a figure like the others. */
   async function prepare() {
     const c = document.createElement('canvas');
     c.className = 'detail-craft'; c.setAttribute('aria-hidden', 'true');
     title.after(c);
     try {
-      const made = createCraft(c, { reduceMotion });
+      const made = createStage(c, { reduceMotion });
       made.resize(...size);
       await made.warm();
-      craft = made;
-      craft.resize(...size);
-    } catch (e) { console.warn('aircraft unavailable', e); c.remove(); }
+      stage = made;
+      stage.resize(...size);
+    } catch (e) { console.warn('models unavailable', e); c.remove(); }
   }
 
   const shapes = Object.fromEntries(Object.entries(FIGURES).map(([name, make]) => {
@@ -180,7 +182,7 @@ export function createDetail(renderer, { reduceMotion = false, onBack } = {}) {
   function over(src) {
     const r = title.getBoundingClientRect(), size = parseFloat(getComputedStyle(title).fontSize), s = src.size / size;
     const g = document.createElement('canvas').getContext('2d');
-    g.font = `600 100px "Inter Tight", sans-serif`;
+    g.font = `800 100px "Prompt", sans-serif`;
     const m = g.measureText('H'), A = m.fontBoundingBoxAscent / 100, D = m.fontBoundingBoxDescent / 100;
     const baseline = r.height / 2 + (A - D) / 2 * size;         // one line, centred in its line box
     return `translate(${src.x - r.left}px, ${src.y - baseline * s - r.top}px) scale(${s})`;
@@ -189,13 +191,14 @@ export function createDetail(renderer, { reduceMotion = false, onBack } = {}) {
   let flight = null;
 
   /* Scrolling down past the end of the story swaps the aircraft; scrolling up only ever scrolls the story. */
-  const NAMES = ['Roadrunner', 'Fury'], nextBtn = page.querySelector('.detail-next');
+  const nextBtn = page.querySelector('.detail-next');
   function label(i) {
+    const NAMES = stage.names;
     nextBtn.querySelector('.now').textContent = `${i + 1}/${NAMES.length} ${NAMES[i]}`;
     nextBtn.querySelector('.then').textContent = NAMES[(i + 1) % NAMES.length];
   }
-  const swap = () => { const i = craft.next(); if (i >= 0) label(i); };
-  const canSwap = () => flying && page.classList.contains('open');
+  const swap = () => { const i = stage.next(); if (i >= 0) label(i); };
+  const canSwap = () => staged && !visual && !!stage.names && page.classList.contains('open');
   const atEnd = () => page.scrollTop + page.clientHeight >= page.scrollHeight - 2;
   nextBtn.addEventListener('click', () => { if (canSwap()) swap(); });
   let lastWheel = 0, used = false;
@@ -211,6 +214,16 @@ export function createDetail(renderer, { reduceMotion = false, onBack } = {}) {
     if (!canSwap() || !atEnd() || !(e.key === 'ArrowDown' || e.key === 'PageDown')) return;
     e.preventDefault(); if (!e.repeat) swap();
   });
+
+  /** The story is in place: bring on whatever goes with it. */
+  function arrive() {
+    if (staged) {
+      stage.show(visual);
+      page.classList.toggle('has-next', !!stage.names);
+      if (stage.names) label(0);
+    }
+    visual = null; formTo = 1;
+  }
 
   function drawFigure() {
     if (haze.visible) { renderer.setRenderTarget(smoke); renderer.render(smokeScene, cam); renderer.setRenderTarget(null); }
@@ -228,24 +241,27 @@ export function createDetail(renderer, { reduceMotion = false, onBack } = {}) {
       haze.material.uniforms.uOn.value = 0;
     },
     open(item, src) {
-      flying = item.visual === 'craft' && !!craft;
-      page.classList.toggle('has-craft', flying);
+      staged = !!stage?.has(item.visual);
+      page.classList.toggle('has-craft', staged);
       fill(item);
-      if (!flying) setFigure(item.visual === 'craft' ? 'gyro' : item.visual);
-      figure.visible = !flying; haze.visible = flying;
+      if (!staged) setFigure(item.visual);
+      figure.visible = !staged; haze.visible = staged;
       page.hidden = false; page.scrollTop = 0;
       page.classList.remove('leaving');
       flight?.cancel();
       flight = move([{ transform: over(src) }, { transform: 'none' }], 1000);
-      form = reduceMotion ? 1 : 0; formTo = 1;
-      if (flying) { craft.show(); label(0); }
+      form = formTo = 0; visual = item.visual;
+      wait = STORY_AT + (item.roles.length - 1) * STORY_STEP + STORY_TIME;
+      page.classList.remove('has-next');
+      if (staged) stage.hide();
+      if (reduceMotion) { arrive(); form = 1; }
       requestAnimationFrame(() => page.classList.add('open'));
       page.focus({ preventScroll: true });
     },
     close(src, done) {
       page.classList.remove('open'); page.classList.add('leaving');
-      formTo = 0;
-      if (flying) craft.hide();
+      formTo = 0; visual = null;
+      if (staged) stage.hide();
       flight?.cancel();
       flight = move([{ transform: 'none' }, { transform: over(src) }], 850);
       flight.finished.then(() => { done?.(); page.hidden = true; page.classList.remove('leaving'); flight?.cancel(); flight = null; }, () => {});
@@ -259,16 +275,17 @@ export function createDetail(renderer, { reduceMotion = false, onBack } = {}) {
       figure.scale.setScalar(wide ? Math.min(halfH * 0.66, halfW * 0.4) : halfW * 0.8);
       aspect.value = cam.aspect;
       smoke.setSize(Math.ceil(w / 4), Math.ceil(h / 4));
-      craft?.resize(...size);
+      stage?.resize(...size);
       mat.uniforms.uDim.value = wide ? 1 : 0.13;
     },
     update(dt) {
+      if (visual && (wait -= dt) <= 0) arrive();
       form = reduceMotion ? formTo : form + Math.sign(formTo - form) * Math.min(Math.abs(formTo - form), dt / (formTo ? 1.9 : 0.6));
       mat.uniforms.uForm.value = form;
       haze.material.uniforms.uOn.value = form * form * (3 - 2 * form);
-      if (flying) craft.update(dt);
+      if (staged && !visual) stage.update(dt);
       if (!reduceMotion) mat.uniforms.uTime.value += dt;
     },
-    render() { if (form > 0.001) drawFigure(); if (flying) craft.render(); },
+    render() { if (form > 0.001) drawFigure(); if (staged && !visual) stage.render(); },
   };
 }

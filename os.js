@@ -1,17 +1,20 @@
 import * as THREE from 'three';
 
-/* The laptop's menu: sections you can browse with the keyboard (arrows, Enter, Esc, 1-4) or the mouse
+/* The laptop's menu: sections you can browse with the keyboard (arrows, Enter, Esc, 1-5) or the mouse
    (hover, click, wheel), drawn on a canvas. It's only redrawn while something on it is changing. */
 
 const ACCENT = '#2f6bff', INK = '#f2f4f7', DIM = 'rgba(242,244,247,0.42)', FAINT = 'rgba(242,244,247,0.14)';
-const SANS = '"Inter Tight", sans-serif', MONO = '"JetBrains Mono", monospace';
+const RETRO = '"Prompt", sans-serif';        // the face of the name on the desk page
 const GLYPHS = '0123456789';
 const RATE = 110, SCRAMBLE = 7;            // chars revealed per second, scrambled chars ahead of the reveal
+const SHARP = 1.25;                        // the screen fills the window when zoomed in, so it's drawn extra finely
+const heading = (size) => `800 ${size}px ${RETRO}`, label = (size) => `500 ${size}px ${RETRO}`;
 
 export function createOS(CW, CH, profile, sections, { onExit, onDetail } = {}) {
   const canvas = document.createElement('canvas');
-  canvas.width = CW; canvas.height = CH;
+  canvas.width = Math.round(CW * SHARP); canvas.height = Math.round(CH * SHARP);
   const g = canvas.getContext('2d');
+  g.scale(canvas.width / CW, canvas.height / CH);              // everything below is in CW × CH units
   // left as plain, untagged colours: main.js converts them when it draws the screen, which makes updating far quicker
   const plain = c => Object.assign(new THREE.CanvasTexture(c), { anisotropy: 8 });
   const texture = plain(canvas);
@@ -21,11 +24,18 @@ export function createOS(CW, CH, profile, sections, { onExit, onDetail } = {}) {
   // `navK` slides between them (0 alone, 1 beside).
   let navK = 0, openT = 0, closeT = -9, paneSec = 0, liftedItem = -1;
   const titleAt = [];
-  const rowH = (CH - 320) / sections.length, bigFont = Math.min(196, rowH * 0.76);
+  // The part of the screen the window shows when zoomed in (see main.js): everything is laid out inside it.
+  let L = 96, R = CW - 96, T = 0, B = CH, rowH, bigFont;
+  function frame(ix, iy) {
+    L = ix + 80; R = CW - ix - 80; T = iy; B = CH - iy;
+    rowH = (B - T - 320) / sections.length;
+    bigFont = Math.min(184, rowH * 0.74, (R - L) / 8.5);
+  }
+  frame(0, 0);
   const mix = (a, b, k) => a + (b - a) * k;
   const navRow = (i, k) => ({
-    x: mix(290, 176, k), y: mix(160 + rowH * (i + 0.5) + bigFont * 0.35, 330 + i * 124, k),
-    size: mix(bigFont, 60, k), num: mix(34, 22, k), numX: mix(150, 128, k),
+    x: mix(L + 190, L + 76, k), y: mix(T + 160 + rowH * (i + 0.5) + bigFont * 0.35, T + 330 + i * Math.min(124, (B - T - 500) / (sections.length - 1)), k),
+    size: mix(bigFont, 54, k), num: mix(32, 20, k), numX: mix(L + 52, L + 28, k),
   });
 
   const S = { sec: 0, focus: 'nav', item: 0, scroll: 0, scrollTo: 0 };
@@ -49,6 +59,13 @@ export function createOS(CW, CH, profile, sections, { onExit, onDetail } = {}) {
     g.font = font; g.fillStyle = color; g.textAlign = align;
     g.fillText(dec(str, base), x, y);
   }
+  /** Cuts a line short so that it fits. */
+  function fit(str, font, width) {
+    g.font = font;
+    if (g.measureText(str).width <= width) return str;
+    while (str && g.measureText(str + '…').width > width) str = str.slice(0, -1);
+    return str.trimEnd() + '…';
+  }
   function wrap(str, font, width) {
     g.font = font;
     const words = str.split(' '), lines = [];
@@ -64,7 +81,8 @@ export function createOS(CW, CH, profile, sections, { onExit, onDetail } = {}) {
   /** The empty screen behind everything: dark, with a faint grid of dots and scanlines. */
   function backdrop() {
     const c = document.createElement('canvas'), g = c.getContext('2d');
-    c.width = CW; c.height = CH;
+    c.width = canvas.width; c.height = canvas.height;
+    g.scale(c.width / CW, c.height / CH);
     g.fillStyle = '#030405'; g.fillRect(0, 0, CW, CH);
     g.fillStyle = 'rgba(242,244,247,0.035)';
     for (let x = 96; x < CW; x += 64) for (let y = 160; y < CH - 120; y += 64) g.fillRect(x, y, 2, 2);
@@ -86,24 +104,24 @@ export function createOS(CW, CH, profile, sections, { onExit, onDetail } = {}) {
     regions = []; seq = 0; moving = false;
     g.textBaseline = 'alphabetic';
     g.globalAlpha = 1;
-    g.drawImage(empty, 0, 0);
+    g.drawImage(empty, 0, 0, CW, CH);
 
     // top bar
-    text(profile.prompt, 96, 84, `400 26px ${MONO}`, DIM, -1e3);
+    text(profile.prompt, L, T + 84, label(26), DIM, -1e3);
     const now = new Date();
-    text(now.toTimeString().slice(0, 5), CW - 96, 84, `400 26px ${MONO}`, DIM, -1e3, 'right');
-    g.fillStyle = FAINT; g.fillRect(96, 120, CW - 192, 2);
+    text(now.toTimeString().slice(0, 5), R, T + 84, label(26), DIM, -1e3, 'right');
+    g.fillStyle = FAINT; g.fillRect(L, T + 120, R - L, 2);
 
     // nav
     const beside = S.focus === 'list';
     sections.forEach((s, i) => {
       const n = navRow(i, navK), on = i === S.sec;
       const col = on ? INK : (hover?.kind === 'nav' && hover.i === i ? 'rgba(242,244,247,0.7)' : 'rgba(242,244,247,0.38)');
-      if (on) { g.fillStyle = beside ? 'rgba(47,107,255,0.45)' : ACCENT; g.fillRect(96, n.y - n.size * 0.77, 8, n.size * 0.93); }
-      text(String(i + 1).padStart(2, '0'), n.numX, n.y - n.size * 0.43, `400 ${n.num}px ${MONO}`, on ? ACCENT : DIM, -1e3);
-      text(s.title, n.x, n.y, `600 ${n.size}px ${SANS}`, col, -1e3);
+      if (on) { g.fillStyle = beside ? 'rgba(47,107,255,0.45)' : ACCENT; g.fillRect(L, n.y - n.size * 0.77, 8, n.size * 0.93); }
+      text(String(i + 1).padStart(2, '0'), n.numX, n.y - n.size * 0.43, label(n.num), on ? ACCENT : DIM, -1e3);
+      text(s.title.toLowerCase(), n.x, n.y, heading(n.size), col, -1e3);
       const h = mix(rowH, 110, navK);
-      regions.push({ kind: 'nav', i, x: 96, y: n.y - n.size * 0.36 - h / 2, w: mix(CW - 192, 560, navK), h });
+      regions.push({ kind: 'nav', i, x: L, y: n.y - n.size * 0.36 - h / 2, w: mix(R - L, 540, navK), h });
     });
 
     // content pane
@@ -115,17 +133,17 @@ export function createOS(CW, CH, profile, sections, { onExit, onDetail } = {}) {
 
     // key hints
     g.globalAlpha = 1;
-    g.fillStyle = FAINT; g.fillRect(96, CH - 120, CW - 192, 2);
+    g.fillStyle = FAINT; g.fillRect(L, B - 120, R - L, 2);
     const sel = sections[S.sec].items[S.item];
-    const hint = beside ? `↑ ↓  item     ↵  ${sel.roles ? 'view details' : 'open link'}     ← / esc  back`
-      : '↑ ↓  choose     ↵  open     1–4  jump     esc  back to the desk';
-    text(hint, 96, CH - 66, `400 24px ${MONO}`, DIM, -1e3);
+    const hint = beside ? `↑ ↓  item     ${sel.roles ? '↵  view details     ' : sel.link ? '↵  open link     ' : ''}← / esc  back`
+      : '↑ ↓  choose     ↵  open     1–5  jump     esc  back to the desk';
+    text(fit(hint, label(23), R - L - 170), L, B - 66, label(23), DIM, -1e3);
     // a click target for leaving (touch screens have no Esc)
-    g.font = `400 24px ${MONO}`;
+    g.font = label(23);
     const exitText = '← desk', ew = g.measureText(exitText).width;
     const exitOn = hover?.kind === 'exit';
-    text(exitText, CW - 96, CH - 66, `400 24px ${MONO}`, exitOn ? INK : DIM, -1e3, 'right');
-    regions.push({ kind: 'exit', x: CW - 96 - ew - 24, y: CH - 110, w: ew + 48, h: 70 });
+    text(exitText, R, B - 66, label(23), exitOn ? INK : DIM, -1e3, 'right');
+    regions.push({ kind: 'exit', x: R - ew - 24, y: B - 110, w: ew + 48, h: 70 });
     texture.needsUpdate = true;
   }
 
@@ -133,10 +151,10 @@ export function createOS(CW, CH, profile, sections, { onExit, onDetail } = {}) {
   function pane(sec, paneA, enter) {
     const live = S.focus === 'list';
     if (openKey !== S.sec + ':' + S.item) { openKey = S.sec + ':' + S.item; itemT = time - 0.2; }   // a newly opened item decodes its details
-    const X0 = 780, X1 = CW - 96, TOP = 250, BOTTOM = CH - 150;
+    const X0 = L + 650, X1 = R, TOP = T + 250, BOTTOM = B - 150;
     g.globalAlpha = paneA * enter(0);
-    text(`${String(sections.indexOf(sec) + 1).padStart(2, '0')} / ${sec.title.toUpperCase()}`, X0, 200, `400 24px ${MONO}`, DIM, contentT);
-    g.fillStyle = FAINT; g.fillRect(X0, 222, (X1 - X0) * enter(0), 2);
+    text(`${String(sections.indexOf(sec) + 1).padStart(2, '0')} / ${sec.title.toLowerCase()}`, X0, T + 200, label(24), DIM, contentT);
+    g.fillStyle = FAINT; g.fillRect(X0, T + 222, (X1 - X0) * enter(0), 2);
 
     g.save();
     g.beginPath(); g.rect(X0 - 40, TOP, X1 - X0 + 80, BOTTOM - TOP); g.clip();
@@ -150,7 +168,7 @@ export function createOS(CW, CH, profile, sections, { onExit, onDetail } = {}) {
       const sel = S.focus === 'list' && i === S.item;
       const hot = sel || (hover?.kind === 'item' && hover.i === i);
       const open = !it.roles && i === S.item;                     // the current item shows its text in place
-      const bodyFont = `400 30px ${SANS}`;
+      const bodyFont = `400 28px ${RETRO}`;
       const lines = open ? layout(it.body, bodyFont, X1 - X0 - 60) : [];
       const gaps = lines.reduce((n, l) => n + l.gap, 0);
       const h = (it.roles ? 120 : 108) + (open ? lines.length * 44 + gaps + (it.link ? 84 : 12) : 0);
@@ -161,11 +179,16 @@ export function createOS(CW, CH, profile, sections, { onExit, onDetail } = {}) {
         if (sel) { g.fillStyle = ACCENT; g.fillRect(X0 - 24, y, 6, h); }
       }
       titleAt[i] = { x: X0, y: y + 56, size: 42 };
-      if (i !== liftedItem) text(it.title, X0, y + 56, `600 42px ${SANS}`, open || (it.roles && hot) ? INK : 'rgba(242,244,247,0.78)', contentT);
-      if (it.roles && hot) text('↵  view details  →', X1 - 8, y + 68, `400 24px ${MONO}`, ACCENT, -1e3, 'right');
-      if (it.meta) text(it.meta, X1, y + 52, `400 22px ${MONO}`, DIM, contentT, 'right');
+      g.font = label(21);
+      const metaW = it.meta ? g.measureText(it.meta).width + 30 : 0, name = it.title.toLowerCase();
+      g.font = heading(40);                                        // a long title is set a little smaller before it's cut
+      const titleFont = heading(Math.max(30, Math.min(40, Math.floor(40 * (X1 - X0 - metaW) / g.measureText(name).width))));
+      if (i !== liftedItem) text(fit(name, titleFont, X1 - X0 - metaW), X0, y + 56, titleFont, open || (it.roles && hot) ? INK : 'rgba(242,244,247,0.78)', contentT);
+      const more = it.roles && hot ? '↵  view details  →' : '';
+      if (more) text(more, X1 - 8, y + 92, label(23), ACCENT, -1e3, 'right');
+      if (it.meta) text(it.meta, X1, y + 52, label(21), DIM, contentT, 'right');
       const sub = it.sub || it.roles?.map(r => r.title).join('  ·  ');
-      if (sub) text(sub, X0, y + 92, `400 24px ${MONO}`, DIM, contentT);
+      if (sub) text(fit(sub, label(23), X1 - X0 - (more ? 290 : 0)), X0, y + 92, label(23), DIM, contentT);
       if (open) {
         let ly = y + 150;
         lines.forEach((l, k) => {
@@ -175,7 +198,7 @@ export function createOS(CW, CH, profile, sections, { onExit, onDetail } = {}) {
           text(l.s, X0 + l.x, ly, bodyFont, 'rgba(242,244,247,0.86)', base);
           ly += 44;
         });
-        if (it.link) text(`↵  open ${it.link.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '')}  ↗`, X0, ly + 20, `400 24px ${MONO}`, ACCENT, contentT);
+        if (it.link) text(fit(`↵  open ${it.link.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '')}  ↗`, label(23), X1 - X0), X0, ly + 20, label(23), ACCENT, contentT);
       }
       g.fillStyle = FAINT; g.fillRect(X0, y + h, X1 - X0, 1);
       g.restore();
@@ -263,9 +286,20 @@ export function createOS(CW, CH, profile, sections, { onExit, onDetail } = {}) {
   S.focus = 'nav'; S.sec = 0;
   draw();
   return {
-    texture, blank, key, pointer, wheel,
-    /** The large menu's lines, for the points to settle into. */
-    menuLines: () => sections.map((s, i) => { const n = navRow(i, 0); return { text: s.title, x: n.x, y: n.y, font: `600 ${n.size}px ${SANS}` }; }),
+    texture, blank, key, pointer, wheel, open: openSec, choose: openItem,
+    /** The large menu's lines, for the points to settle into: where each is, and the box it's printed in. */
+    menuLines: () => sections.map((s, i) => {
+      const n = navRow(i, 0), line = { text: s.title.toLowerCase(), x: n.x, y: n.y, font: heading(n.size) };
+      g.font = line.font;
+      return { ...line, box: [n.x - 6, n.y - n.size * 0.86, n.x + g.measureText(line.text).width + 12, n.y + n.size * 0.36] };
+    }),
+    /** How much of each side of the screen (canvas units) the window cuts off when zoomed in. True if that changed. */
+    setFrame(ix, iy) {
+      if (Math.abs(L - 80 - ix) < 1 && Math.abs(T - iy) < 1) return false;
+      frame(ix, iy);
+      draw();
+      return true;
+    },
     /** Back to the large menu, at once. */
     home() { S.focus = 'nav'; S.sec = S.item = 0; S.scroll = S.scrollTo = 0; navK = 0; closeT = -9; hover = null; },
     /** Where item `i`'s title is drawn (baseline start, canvas px), and hiding it while it's off on its own page. */

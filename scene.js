@@ -1,8 +1,10 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { Reflector } from 'three/addons/objects/Reflector.js';
+import { createGear } from './gear.js';
 
-/* Everything that just stands there: the studio wall, the desk with its reflection, the laptop and the lights. */
+/* Everything that just stands there: the studio wall, the desk with its reflection, the laptop on its
+   mouse pad, the mouse (gear.js) and the lights. */
 
 export const DESK_Y = 0.75, LAPTOP_YAW = 0.18;
 
@@ -130,7 +132,7 @@ export function createWorld(renderer, gltf) {
       }`,
   };
   const reflector = new Reflector(new THREE.PlaneGeometry(DESK.right - DESK.left - DESK.r, DESK.front - DESK.back), {
-    textureWidth: 512, textureHeight: 512, clipBias: 0.002, color: 0xffffff, shader: FadeReflectorShader,
+    textureWidth: 1024, textureHeight: 1024, multisample: 4, clipBias: 0.002, color: 0xffffff, shader: FadeReflectorShader,
   });
   reflector.material.transparent = true;
   reflector.material.depthWrite = false;
@@ -149,6 +151,7 @@ export function createWorld(renderer, gltf) {
         if (!o.material || o === reflector) return;
         const copy = o.material.clone();
         if (copy.uniforms) copy.uniforms = o.material.uniforms;
+        copy.onBeforeCompile = o.material.onBeforeCompile; copy.customProgramCacheKey = o.material.customProgramCacheKey;
         pairs.push([o, o.material, copy]);
       });
     }
@@ -157,8 +160,13 @@ export function createWorld(renderer, gltf) {
     for (const [o, own] of pairs) o.material = own;
     return result;
   }
-  const reflect = reflector.onBeforeRender;
-  reflector.onBeforeRender = (...args) => asReflected(() => reflect(...args));
+  // Drawing the reflection means drawing everything a second time, so while nothing moves it's only refreshed now and then.
+  const reflect = reflector.onBeforeRender, mirror = { fresh: true };
+  reflector.onBeforeRender = (...args) => { if (mirror.fresh) asReflected(() => reflect(...args)); };
+
+  /* ---------- the mouse pad and what's on it ---------- */
+  const gear = createGear(renderer, DESK_Y + 0.0038);
+  scene.add(gear.group);
 
   /* ---------- the MacBook ---------- */
   const laptop = gltf.scene;
@@ -174,13 +182,13 @@ export function createWorld(renderer, gltf) {
   laptop.rotation.order = 'YXZ';
   laptop.rotation.y = LAPTOP_YAW;
   scene.add(laptop);
-  // rest the laptop on the desk
+  // rest the laptop on the pad
   const seatM = new THREE.Matrix4(), seatV = new THREE.Vector3();
   function seatLaptop() {
     seatM.makeRotationFromEuler(laptop.rotation);
     let minY = Infinity;
     for (const c of allCorners) minY = Math.min(minY, seatV.copy(c).applyMatrix4(seatM).y);
-    laptop.position.y = DESK_Y + 0.0035 - minY;
+    laptop.position.y = gear.top - minY;
     laptop.updateMatrixWorld(true);
   }
   seatLaptop();
@@ -194,7 +202,7 @@ export function createWorld(renderer, gltf) {
   key.target.position.copy(lightTarget);
   key.castShadow = true;
   key.shadow.mapSize.set(2048, 2048);
-  Object.assign(key.shadow.camera, { left: -0.55, right: 0.55, top: 0.55, bottom: -0.55, near: 0.5, far: 4 });
+  Object.assign(key.shadow.camera, { left: -0.66, right: 0.66, top: 0.66, bottom: -0.66, near: 0.5, far: 4 });
   key.shadow.bias = -0.0003;
   key.shadow.normalBias = 0.0015;
   key.shadow.radius = 6;
@@ -260,5 +268,8 @@ export function createWorld(renderer, gltf) {
     return Promise.all([page, mirrored]);
   }
 
-  return { scene, laptop, SW, SH, mountScreen, compile };
+  /** w × h: the size of what's being drawn to, in pixels. */
+  const resize = (w, h) => reflector.getRenderTarget().setSize(Math.round(w * 0.8), Math.round(h * 0.8));
+
+  return { scene, laptop, laptopBox: allBox, gear, mirror, resize, SW, SH, mountScreen, compile };
 }
