@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { LIGHT } from './device.js';
 
 /* Choosing things on the desk: what's under the pointer, and a yellow line round whatever is chosen. */
 
@@ -28,7 +29,7 @@ export function createPicker(renderer, scene, things) {
     side: THREE.DoubleSide, blending: THREE.NoBlending,
   });
   const white = flat(true), black = flat(false);
-  const shape = new THREE.WebGLRenderTarget(1, 1, { samples: 4 });
+  const shape = new THREE.WebGLRenderTarget(1, 1, { samples: LIGHT ? 0 : 4 });
   const line = new THREE.ShaderMaterial({
     uniforms: { tShape: { value: shape.texture }, uPx: { value: new THREE.Vector2() }, uWide: { value: 2 }, uOn: { value: 0 }, uColour: { value: new THREE.Color(COLOUR) } },
     vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',

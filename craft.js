@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { studio, surface } from './kit.js';
+import { LIGHT } from './device.js';
 import { buildRoadrunner, markings, weave, AMBER } from './roadrunner.js';
 import { buildFury, BASE_R, HOVER } from './fury.js';
 
@@ -80,7 +81,7 @@ export function createCraft({ renderer, uWords, reduceMotion }) {
     paint: mat({ color: 0xc9cccd, metalness: 0, roughness: 0.5 }),
     hot: mat({ color: 0x6a5a4c, metalness: 1, roughness: 0.34, side: THREE.DoubleSide }),
   };
-  const craft = buildRoadrunner(M);
+  const craft = buildRoadrunner(M, { small: LIGHT });
 
   const rig = new THREE.Group(); rig.add(craft); scene.add(rig);
 

@@ -179,7 +179,7 @@ function knob(metal, white) {
 }
 
 export function buildKeyboard(envMap) {
-  const map = canvasTexture(Math.round((CASE[2] - CASE[0]) * S), Math.round((CASE[3] - CASE[1]) * S), print, true);
+  const map = canvasTexture(Math.round((CASE[2] - CASE[0]) * S), Math.round((CASE[3] - CASE[1]) * S), print, true, 2048);   // its legends are read close up
   map.anisotropy = 16;
   // PBT caps, a moulded case with a little gloss to it, and a turned aluminium knob
   const caps = filmic(new THREE.MeshPhysicalMaterial({ map, vertexColors: true, color: 0xe4e4e4, roughness: 0.42, specularIntensity: 0.8, envMap, envMapIntensity: 0.6 }));

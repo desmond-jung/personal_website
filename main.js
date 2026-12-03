@@ -6,6 +6,7 @@ import { createOS } from './os.js';
 import { createCloud, ARRIVE } from './cloud.js';
 import { createCursor } from './cursor.js';
 import { createPicker } from './pick.js';
+import { LIGHT, fit } from './device.js';
 import { createDetail } from './detail.js';
 import { PROFILE, SECTIONS } from './content.js';
 
@@ -54,6 +55,17 @@ const [gltf] = await Promise.all([
   throw e;
 });
 draco.dispose();
+// the laptop's maps are up to 2048 pixels, far more than a phone can show or comfortably hold
+if (LIGHT) {
+  const smaller = new Map();
+  gltf.scene.traverse(o => {
+    for (const m of [].concat(o.material ?? [])) for (const t of Object.values(m)) {
+      if (!t?.isTexture || !t.image) continue;
+      if (!smaller.has(t.image)) smaller.set(t.image, fit(t.image, 512));
+      if (smaller.get(t.image) !== t.image) { t.image = smaller.get(t.image); t.needsUpdate = true; }
+    }
+  });
+}
 const nextFrame = () => new Promise(requestAnimationFrame);
 
 const backdrop = createBackdrop(renderer);

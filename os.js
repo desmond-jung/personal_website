@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { LIGHT } from './device.js';
 
 /* The laptop's menu: sections you can browse with the keyboard (arrows, Enter, Esc, 1-5) or the mouse
    (hover, click, wheel), drawn on a canvas. It's only redrawn while something on it is changing. */
@@ -7,7 +8,7 @@ const ACCENT = '#2f6bff', INK = '#f2f4f7', DIM = 'rgba(242,244,247,0.42)', FAINT
 const RETRO = '"Prompt", sans-serif';        // the face of the name on the desk page
 const GLYPHS = '0123456789';
 const RATE = 110, SCRAMBLE = 7;            // chars revealed per second, scrambled chars ahead of the reveal
-const SHARP = 1.25;                        // the screen fills the window when zoomed in, so it's drawn extra finely
+const SHARP = LIGHT ? 0.75 : 1.25;         // the screen fills the window when zoomed in, so it's drawn extra finely
 const heading = (size) => `800 ${size}px ${RETRO}`, label = (size) => `500 ${size}px ${RETRO}`;
 
 export function createOS(CW, CH, profile, sections, { onExit, onDetail } = {}) {

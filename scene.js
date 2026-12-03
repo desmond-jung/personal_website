@@ -1,3 +1,4 @@
+import { LIGHT } from './device.js';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { Reflector } from 'three/addons/objects/Reflector.js';
@@ -132,7 +133,7 @@ export function createWorld(renderer, gltf) {
       }`,
   };
   const reflector = new Reflector(new THREE.PlaneGeometry(DESK.right - DESK.left - DESK.r, DESK.front - DESK.back), {
-    textureWidth: 1024, textureHeight: 1024, multisample: 4, clipBias: 0.002, color: 0xffffff, shader: FadeReflectorShader,
+    textureWidth: 512, textureHeight: 512, multisample: LIGHT ? 0 : 4, clipBias: 0.002, color: 0xffffff, shader: FadeReflectorShader,
   });
   reflector.material.transparent = true;
   reflector.material.depthWrite = false;
@@ -201,7 +202,7 @@ export function createWorld(renderer, gltf) {
   key.position.copy(lightTarget).add(new THREE.Vector3(-0.9, 1.6, 1.1));
   key.target.position.copy(lightTarget);
   key.castShadow = true;
-  key.shadow.mapSize.set(2048, 2048);
+  key.shadow.mapSize.setScalar(LIGHT ? 1024 : 2048);
   Object.assign(key.shadow.camera, { left: -0.66, right: 0.66, top: 0.66, bottom: -0.66, near: 0.5, far: 4 });
   key.shadow.bias = -0.0003;
   key.shadow.normalBias = 0.0015;
@@ -269,7 +270,7 @@ export function createWorld(renderer, gltf) {
   }
 
   /** w × h: the size of what's being drawn to, in pixels. */
-  const resize = (w, h) => reflector.getRenderTarget().setSize(Math.round(w * 0.8), Math.round(h * 0.8));
+  const resize = (w, h) => reflector.getRenderTarget().setSize(Math.round(w * (LIGHT ? 0.5 : 0.8)), Math.round(h * (LIGHT ? 0.5 : 0.8)));
 
   return { scene, laptop, laptopBox: allBox, gear, mirror, resize, SW, SH, mountScreen, compile };
 }

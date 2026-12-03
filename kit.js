@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { LIGHT, fit } from './device.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 /* Tools shared by the models on the company pages (craft.js, fury.js, car.js, tower.js) and on the desk (gear.js, can.js): shapes, canvas textures,
@@ -26,10 +27,10 @@ export function curve(pairs) {
 /** A turned part along z from [z, radius] pairs, its outside facing out whichever way they're listed. */
 export const turned = (pairs, seg = 128) => new THREE.LatheGeometry((pairs[0][0] > pairs[pairs.length - 1][0] + 0.01 ? [...pairs].reverse() : pairs).map(([z, r]) => new THREE.Vector2(Math.max(r, 1e-4), z)), seg).rotateX(Math.PI / 2);
 
-export function canvasTexture(w, h, draw, color = false) {
+export function canvasTexture(w, h, draw, color = false, most = 1024) {   // `most`: the longest side on a phone
   const c = document.createElement('canvas'); c.width = w; c.height = h;
   draw(c.getContext('2d'), w, h);
-  const t = new THREE.CanvasTexture(c);
+  const t = new THREE.CanvasTexture(LIGHT ? fit(c, most) : c);
   t.anisotropy = 8;
   if (color) t.colorSpace = THREE.SRGBColorSpace;
   return t;
