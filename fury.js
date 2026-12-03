@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { curve, turned, canvasTexture, merge } from './kit.js';
 
 /* The second aircraft on the Anduril page: an original model built here in code, after photos of Fury,
    hovering over a round platform. Model space: nose towards +z, top towards +y, about ten units long. */
@@ -7,7 +8,7 @@ const { smoothstep, lerp } = THREE.MathUtils;
 const YELLOW = '#d9d63c', V = (x, y, z) => new THREE.Vector3(x, y, z);
 export const BASE_R = 5.3, HOVER = 2.0;
 
-export function buildFury({ mat, curve, turned, canvasTexture, merge, envMap, fade, uWords }) {
+export function buildFury({ mat, envMap, uWords }) {
   /* ---------- the body: a rounded ridge above a sharp side crease, flatter below ---------- */
   const wide = curve([[5, 0.004], [4.6, 0.19], [4, 0.45], [3, 0.76], [2, 0.94], [1, 1.03], [0, 1.06], [-1.5, 1.05], [-3, 0.94], [-4, 0.78], [-5, 0.58]]);
   const high = curve([[5, 0.004], [4.6, 0.15], [4, 0.35], [3, 0.62], [2, 0.82], [1, 0.94], [0, 0.97], [-1, 0.91], [-2.4, 0.94], [-3.2, 0.9], [-4, 0.76], [-5, 0.52]]);
@@ -134,13 +135,12 @@ export function buildFury({ mat, curve, turned, canvasTexture, merge, envMap, fa
 
   /* ---------- parts ---------- */
   const satin = { metalness: 0.3, roughness: 0.42, clearcoat: 0.3, clearcoatRoughness: 0.3, envMap, envMapIntensity: 1.25 };
-  const make = opts => mat(opts, '', false, fade);
   const M = {
-    body: make({ ...satin, map: bodyMap }), wing: make({ ...satin, map: wingMap }), fin: make({ ...satin, map: finMap }),
-    plain: make({ ...satin, color: 0x1b1d20 }),
-    dark: make({ color: 0x030304, metalness: 0.1, roughness: 0.75, side: THREE.DoubleSide, envMap, envMapIntensity: 0.35 }),
-    lip: make({ color: 0x7c8189, metalness: 0.9, roughness: 0.35, envMap, side: THREE.DoubleSide }),
-    hot: make({ color: 0x5b5149, metalness: 1, roughness: 0.36, side: THREE.DoubleSide, envMap }),
+    body: mat({ ...satin, map: bodyMap }), wing: mat({ ...satin, map: wingMap }), fin: mat({ ...satin, map: finMap }),
+    plain: mat({ ...satin, color: 0x1b1d20 }),
+    dark: mat({ color: 0x030304, metalness: 0.1, roughness: 0.75, side: THREE.DoubleSide, envMap, envMapIntensity: 0.35 }),
+    lip: mat({ color: 0x7c8189, metalness: 0.9, roughness: 0.35, envMap, side: THREE.DoubleSide }),
+    hot: mat({ color: 0x5b5149, metalness: 1, roughness: 0.36, side: THREE.DoubleSide, envMap }),
   };
   const craft = new THREE.Group(), put = (m, ...g) => craft.add(merge(g, m));
   put(M.body, shell(1));

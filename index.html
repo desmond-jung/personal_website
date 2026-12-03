@@ -7,8 +7,8 @@
   <meta name="description" content="Desmond Jung: developer and designer.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600;800&family=JetBrains+Mono:wght@400&family=Prompt:wght@800&display=swap">
-  <link rel="stylesheet" href="style.css?v=10">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600;800&family=JetBrains+Mono:wght@400&family=Prompt:wght@400;500;600;800&display=swap">
+  <link rel="stylesheet" href="style.css?v=18">
   <script type="importmap">
     {
       "imports": {
@@ -20,23 +20,46 @@
   <link rel="preload" href="assets/macbook.glb" as="fetch" crossorigin>
   <link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js">
   <link rel="modulepreload" href="scene.js">
+  <link rel="modulepreload" href="gear.js">
+  <link rel="modulepreload" href="shine.js">
+  <link rel="modulepreload" href="can.js">
+  <link rel="modulepreload" href="keyboard.js">
+  <link rel="modulepreload" href="lander.js">
+  <link rel="modulepreload" href="roadrunner.js">
+  <link rel="modulepreload" href="cursor.js">
+  <link rel="modulepreload" href="pick.js">
   <link rel="modulepreload" href="os.js">
   <link rel="modulepreload" href="cloud.js">
   <link rel="modulepreload" href="detail.js">
   <link rel="modulepreload" href="craft.js">
   <link rel="modulepreload" href="fury.js">
+  <link rel="modulepreload" href="kit.js">
+  <link rel="modulepreload" href="stage.js">
+  <link rel="modulepreload" href="oracle.js">
+  <link rel="modulepreload" href="car.js">
+  <link rel="modulepreload" href="tower.js">
+  <link rel="modulepreload" href="wordmark.js">
   <link rel="modulepreload" href="content.js">
 </head>
 <body>
-  <canvas id="stage" aria-label="A laptop on a desk. The laptop's menu: Experience, Projects, Education, Contact."></canvas>
+  <canvas id="stage" aria-label="A desk with a keyboard, a small Roadrunner aircraft and a laptop: choose one with the left and right arrow keys and press Enter. The laptop's menu: Experience, Projects, Education, About me, Contact."></canvas>
 
+  <div id="typing"><a href="https://ai-typing-learner.vercel.app/" target="_blank" rel="noopener">take a typing test?</a><small><span class="by-keys">enter to start · esc to go back</span><span class="by-touch">tap the words to start, or anywhere else to go back</span></small></div>
   <div id="nameplate"><h1>Desmond Jung</h1></div>
 
+  <nav id="links" aria-label="Main">
+    <button type="button" data-opens="Experience">work</button>
+    <button type="button" data-opens="About me">about me</button>
+    <button type="button" data-opens="Contact">contact</button>
+  </nav>
+
   <div id="loader" role="status" aria-live="polite">
-    <span class="loader-dot"></span><span class="sr-only">Loading</span>
+    <span class="sr-only">Loading</span>
+    <i aria-hidden="true"></i>
   </div>
 
-  <p id="hint" aria-live="polite">Click the screen to look around · drag to spin the laptop</p>
+  <p id="hint" aria-live="polite"><span class="by-keys">Pick something with ← → or the mouse</span><span class="by-touch">Tap something to pick it</span> · drag the laptop to spin it</p>
+  <p id="picked" class="sr-only" aria-live="polite"></p>
   <p class="credit">
     MacBook model: <a href="https://sketchfab.com/3d-models/macbook-pro-m3-space-black-16-free-6b46aa09dc4d4e90a79ea06f1d0aa719" target="_blank" rel="noopener">"MacBook Pro M3 Space Black 16" Free"</a>
     by <a href="https://sketchfab.com/EV_car2013" target="_blank" rel="noopener">EV_car2013</a>,

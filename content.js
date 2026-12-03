@@ -1,7 +1,7 @@
 /* Everything the laptop's screen shows.
    Edit freely: titles, subtitles, meta (right-aligned), body (paragraphs, auto-wrapped), link (opens on Enter/click).
    An item with `roles` gets its own details page instead: the roles are its subtitle in the list, and each
-   role's meta (dates) and body appear on the page. `visual` picks its figure: craft, gyro, stack, signal, globe or terrain. TODO(desmond): details for each company. */
+   role's meta (dates) and body appear on the page. `visual` picks what it shows: craft (the aircraft), oracle (the car and tower), or a figure of dots: gyro, stack, signal, globe or terrain. TODO(desmond): details for each company. */
 
 export const PROFILE = {
   name: 'Desmond Jung',
@@ -27,7 +27,7 @@ export const SECTIONS = [
       },
       {
         title: 'Oracle',
-        visual: 'stack',
+        visual: 'oracle',
         roles: [
           {
             title: 'Analytics Software Developer',
@@ -132,6 +132,24 @@ export const SECTIONS = [
         sub: 'DeepLearning.AI · Oracle Cloud Infrastructure',
         meta: '2022 – 2024',
         body: ['• Machine Learning Specialization, Andrew Ng (DeepLearning.AI, Stanford), Mar. 2024.', '• Oracle Cloud: Data Science, Machine Learning, AI Professional, Generative AI, AI Vector Search, Autonomous Database, OCI Architect Professional.'],
+      },
+    ],
+  },
+  {
+    title: 'About me',       // TODO(desmond): put this in your own words
+    items: [
+      {
+        title: 'Hi, I’m Desmond',
+        sub: 'Software · data · analytics',
+        body: [
+          'I’m a Production Application Engineer at Anduril Industries. Before that I was at Oracle, first as a Cloud Solutions Engineer and then as an Analytics Software Developer.',
+          'I have a master’s in Analytics from Georgia Tech and a bachelor’s in Technology and Information Management from UC Santa Cruz.',
+        ],
+      },
+      {
+        title: 'What I’ve been building',
+        sub: 'Machine learning · agents · trading tools · this site',
+        body: ['Deep learning for chest X-rays, an agent that researches jobs and companies, trading analytics, and the 3D desk you just came in from.'],
       },
     ],
   },
