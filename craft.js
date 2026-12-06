@@ -121,6 +121,7 @@ export function createCraft({ renderer, uWords, reduceMotion }) {
 
   const all = () => { for (const o of [rig, deck, hover]) o.visible = true; };
   return {
+    scenes: [scene],
     /** Everything there is to draw, for getting it ready. */
     compile() { all(); return renderer.compileAsync(scene, cam); },
     warm() { all(); renderer.render(scene, cam); place(); },

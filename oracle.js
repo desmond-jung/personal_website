@@ -125,6 +125,7 @@ export function createOracle({ renderer, uWords, reduceMotion }) {
   };
 
   return {
+    scenes: [sky, road],
     words: [0.1, 0.4],
     compile: () => Promise.all([renderer.compileAsync(sky, skyCam), renderer.compileAsync(road, roadCam)]),
     warm() { t = 99; place(); draw(); },

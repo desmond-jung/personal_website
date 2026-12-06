@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { createCraft } from './craft.js';
 import { createOracle } from './oracle.js';
+import { LIGHT, letGo } from './device.js';
 
 /* The see-through canvas over a company's page, in front of its title and behind its words, and the acts that
    appear on it. An act draws itself with the shared renderer and says when there's something new to draw. */
@@ -21,6 +22,7 @@ export function createStage(canvas, { reduceMotion = false } = {}) {
       const all = Object.values(acts);
       await Promise.all(all.map(a => a.compile()));
       for (const a of all) a.warm();
+      if (LIGHT) letGo(renderer, all.flatMap(a => a.scenes));
       renderer.getContext().readPixels(0, 0, 1, 1, 0x1908, 0x1401, new Uint8Array(4));   // wait until it has really been drawn
       renderer.clear();
     },

@@ -1,12 +1,12 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
-import { createBackdrop, createWorld, DESK_Y, LAPTOP_YAW } from './scene.js';
+import { createWorld } from './scene.js';
+import { createRoom, loadRoomPictures, fromRoom, SHRUNK } from './room.js';
 import { createOS } from './os.js';
 import { createCloud, ARRIVE } from './cloud.js';
-import { createCursor } from './cursor.js';
 import { createPicker } from './pick.js';
-import { LIGHT, fit } from './device.js';
+import { LIGHT, fit, letGo } from './device.js';
 import { createDetail } from './detail.js';
 import { PROFILE, SECTIONS } from './content.js';
 
@@ -47,8 +47,9 @@ function runTweens(dt) {
 /* ================================================================== load */
 const draco = new DRACOLoader().setDecoderPath('https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/libs/draco/gltf/').preload();
 const fonts = ['600 60px "Inter Tight"', '500 30px "Inter Tight"', '400 30px "JetBrains Mono"', ...[400, 500, 600, 800].map(w => `${w} 40px "Prompt"`)];
-const [gltf] = await Promise.all([
-  new GLTFLoader().setDRACOLoader(draco).loadAsync('assets/macbook.glb'),
+const load = url => new GLTFLoader().setDRACOLoader(draco).loadAsync(url);
+const [gltf, roomModel, pictures, badgeData] = await Promise.all([
+  load('assets/macbook.glb'), load('assets/room/room.glb'), loadRoomPictures(), fetch('assets/room/badges.json').then(r => r.json()),
   ...fonts.map(f => document.fonts.load(f).catch(() => null)),
 ]).catch(e => {
   loaderEl.textContent = 'This page couldn’t load. Please check your connection and refresh.';
@@ -68,8 +69,8 @@ if (LIGHT) {
 }
 const nextFrame = () => new Promise(requestAnimationFrame);
 
-const backdrop = createBackdrop(renderer);
-const { scene, laptop, laptopBox, gear, mirror, SW, SH, mountScreen, compile, resize: resizeWorld } = createWorld(renderer, gltf);
+const room = createRoom(renderer, roomModel, pictures);
+const { scene, laptop, laptopBox, gear, mirror, SW, SH, mountScreen, compile, resize: resizeWorld } = createWorld(renderer, gltf, room);
 
 /* ---------- the live screen ---------- */
 const CW = 2048, CH = Math.round(CW * SH / SW);                // the size of its canvas
@@ -116,50 +117,103 @@ function placeWords() {
   uAcross.value.set(Math.min(...lines.map(l => l.box[0])) / CW, Math.max(...lines.map(l => l.box[2])) / CW);
 }
 placeWords();
-const cursor = createCursor({ SW, SH });
-screenPlane.add(cloud.points, cursor.group);
+screenPlane.add(cloud.points);
 
 // what can be chosen on the desk, from left to right
 const base = laptopBox.clone(); base.max.y = base.min.y + 0.02;
 const lid = new THREE.Box3(new THREE.Vector3(-SW / 2 - 0.006, -SH / 2 - 0.012, -0.008), new THREE.Vector3(SW / 2 + 0.006, SH / 2 + 0.006, 0.001));
-const picker = createPicker(renderer, scene, { ...gear.things, mac: { body: laptop, boxes: [[laptop, base], [screenPlane, lid]] } });
 
 const detail = createDetail(renderer, { reduceMotion, onBack: () => leaveDetail() });
 
 /* ================================================================== cameras */
 const view = { w: 1, h: 1 };
-// Each layout frames a box around the laptop; the camera backs off until it fits.
-const FRAMES = {
-  landscape: { target: new THREE.Vector3(-0.032, 0.875, 0.07), dir: new THREE.Vector3(0.30, 0.33, 1).normalize(), w: 0.87, h: 0.44, fov: 30 },
-  portrait: { target: new THREE.Vector3(-0.025, 0.85, 0.09), dir: new THREE.Vector3(0.15, 0.85, 1).normalize(), w: 0.80, h: 0.4, fov: 40 },
-};
-const photoCam = new THREE.PerspectiveCamera(30, 1, 0.02, 30), flyCam = new THREE.PerspectiveCamera();
+// Where we stand in the room and what we look at. On a tall screen that's closer to the table.
+const STAND = fromRoom(1.95, 2.08, 4.15), WIDE_AT = fromRoom(-0.14, 0.92, 0), TALL_AT = fromRoom(0.22, 0.92, 0.02);
+const ACROSS = Math.tan(THREE.MathUtils.degToRad(28.5));       // half of what a wide screen takes in, at a distance of one
+const photoCam = new THREE.PerspectiveCamera(34, 1, 0.02, 120), flyCam = new THREE.PerspectiveCamera(34, 1, 0.02, 120);
 let activeCam = photoCam;
+const stand = new THREE.Vector3(), target = new THREE.Vector3();
+// looking around: how far we've turned from there (radians), where that's heading, and how far it may go
+const look = { yaw: 0, pitch: 0, toYaw: 0, toPitch: 0, leanX: 0, leanY: 0, toLeanX: 0, toLeanY: 0, left: 0, right: 0, up: 0.1, down: 0.16 };
+const BASE_YAW = Math.atan2(WIDE_AT.x - STAND.x, WIDE_AT.z - STAND.z);      // from straight ahead at the garage door
+
+/* ---------- the badges on the shelf ---------- */
+// They're part of the baked room, so each has a stand-in here that's never drawn, only felt for by the pointer and outlined when chosen.
+const EXPERIENCE = SECTIONS.findIndex(s => s.title === 'Experience');
+const CARD = { w: 0.108 * SHRUNK, h: 0.152 * SHRUNK };
+const fromBlender = v => new THREE.Vector3(-v[0], v[2], v[1]);         // a direction in Blender's axes, as seen from the table
+const badges = badgeData.map((b, i) => {
+  const at = fromRoom(b.at[0], b.at[2], -b.at[1]), across = fromBlender(b.x).normalize(), up = fromBlender(b.z).normalize();
+  const out = new THREE.Vector3().crossVectors(across, up).normalize();
+  if (out.dot(new THREE.Vector3().subVectors(STAND, at)) < 0) { out.negate(); across.negate(); }
+  const body = new THREE.Mesh(new THREE.PlaneGeometry(CARD.w * 1.1, CARD.h * 1.08), new THREE.MeshBasicMaterial());
+  body.layers.set(1);                                          // only the outline's own pass ever draws it
+  body.position.copy(at).addScaledVector(out, 0.0015);
+  body.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(across, up, out));
+  scene.add(body);
+  const item = SECTIONS[EXPERIENCE].items[i];
+  return { at, out, up, body, item, name: `badge${i}` };
+});
+const badgeThings = Object.fromEntries(badges.map(b => [b.name, { body: b.body, boxes: [[b.body, new THREE.Box3(new THREE.Vector3(-CARD.w * 0.55, -CARD.h * 0.54, -0.002), new THREE.Vector3(CARD.w * 0.55, CARD.h * 0.54, 0.002))]] }]));
+const picker = createPicker(renderer, scene, { mac: { body: laptop, boxes: [[laptop, base], [screenPlane, lid]] }, ...gear.things, ...badgeThings });
 function fitPhotoCam() {
-  const tall = view.w / view.h < 0.9, f = tall ? FRAMES.portrait : FRAMES.landscape;
+  const aspect = view.w / view.h, tall = aspect < 0.9;
   gear.layout(tall);
-  photoCam.fov = f.fov;
-  photoCam.aspect = view.w / view.h;
-  const t = Math.tan(THREE.MathUtils.degToRad(f.fov / 2));
-  const d = Math.max(f.h / 2 / t, f.w / 2 / (t * photoCam.aspect));
-  photoCam.position.copy(f.target).addScaledVector(f.dir, d);
-  photoCam.lookAt(f.target);
+  target.copy(tall ? TALL_AT : WIDE_AT);
+  stand.copy(STAND);
+  if (tall) stand.lerp(target, 0.07);
+  photoCam.aspect = aspect;
+  photoCam.fov = THREE.MathUtils.clamp(THREE.MathUtils.radToDeg(Math.atan(ACROSS / aspect)) * 2, 30, tall ? 50 : 46);
   photoCam.updateProjectionMatrix();
+  // the room has been built as far as 70° to the left of the garage door and 17° to its right
+  const half = Math.atan(Math.tan(THREE.MathUtils.degToRad(photoCam.fov / 2)) * aspect);
+  look.left = Math.max(0.05, 1.2 - BASE_YAW - half); look.right = Math.max(0.05, BASE_YAW - half + 0.28);
+  aim();
 }
-/** The camera in front of the keyboard, square on to it and looking down at it. `t` from the usual view (0) to there (1),
-    swinging round the desk on the way. */
-const orbit = { from: new THREE.Vector3(), to: new THREE.Vector3(), arm: new THREE.Vector3(), sph0: new THREE.Spherical(), sph1: new THREE.Spherical(), sph: new THREE.Spherical() };
-function keyboardPose(cam, t) {
-  const tall = view.w / view.h < 0.9, f = tall ? FRAMES.portrait : FRAMES.landscape, k = gear.keysAt, o = orbit;
+const away = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0), side = new THREE.Vector3();
+/** Points the camera. Turning also carries us a little way round the table, so that near things slide across far ones. */
+function aim() {
+  away.subVectors(stand, target).applyAxisAngle(UP, look.yaw * 0.3);
+  side.set(away.z, 0, -away.x).normalize();
+  photoCam.position.copy(target).add(away).addScaledVector(side, look.leanX);
+  photoCam.position.y += look.leanY - look.pitch * 0.5 * SHRUNK;
+  photoCam.up.set(0, 1, 0);
+  photoCam.lookAt(target);
+  photoCam.rotateOnWorldAxis(UP, look.yaw * 0.7 + look.leanX * 0.12);
+  photoCam.rotateX(look.pitch);
+  photoCam.updateMatrixWorld();
+}
+/** Moves the view towards where it has been dragged; true while it's on its way. */
+function lookAround(dt) {
+  const k = 1 - Math.exp(-dt * 9), lazy = 1 - Math.exp(-dt * 4);
+  const d = [look.toYaw - look.yaw, look.toPitch - look.pitch, look.toLeanX - look.leanX, look.toLeanY - look.leanY];
+  if (d.every(x => Math.abs(x) < 2e-5)) return false;
+  look.yaw += d[0] * k; look.pitch += d[1] * k; look.leanX += d[2] * lazy; look.leanY += d[3] * lazy;
+  aim();
+  return true;
+}
+/* From where we stand we see the back of the laptop. To the keyboard and the screen the camera swings round the end of the table. */
+/** How `cam` stands to the point `dist` in front of it. */
+function stance(cam, dist) {
+  const ahead = cam.getWorldDirection(new THREE.Vector3()), at = cam.position.clone().addScaledVector(ahead, dist);
+  return { at, arm: new THREE.Spherical().setFromVector3(ahead.multiplyScalar(-dist)) };
+}
+const home = () => stance(photoCam, photoCam.position.distanceTo(target));
+const swung = { at: new THREE.Vector3(), arm: new THREE.Spherical() };
+/** Puts `cam` a part `t` of the way from one stance to another, looking down on the table from higher up on the way. */
+function swing(cam, a, b, t) {
+  const { at, arm } = swung, round = Math.min(1, Math.abs(b.arm.theta - a.arm.theta) / 2.5);
+  at.lerpVectors(a.at, b.at, t);
+  arm.set(lerp(a.arm.radius, b.arm.radius, t), lerp(a.arm.phi, b.arm.phi, t) - 0.34 * round * Math.sin(t * Math.PI), lerp(a.arm.theta, b.arm.theta, t));
+  cam.position.setFromSpherical(arm).add(at);
+  cam.up.set(0, 1, 0); cam.lookAt(at);
+}
+/** In front of the keyboard, square on to it and looking down at it. */
+function keyboardStance(cam) {
+  const tall = view.w / view.h < 0.9, k = gear.keysAt;
   const half = Math.tan(THREE.MathUtils.degToRad(cam.fov / 2)), dist = Math.max(0.36 / 2 / half, (tall ? 0.43 : 0.56) / 2 / (half * cam.aspect));
-  o.sph0.setFromVector3(o.arm.subVectors(photoCam.position, f.target));
-  o.sph1.set(dist, 0.98, k.yaw);
-  o.sph.set(lerp(o.sph0.radius, o.sph1.radius, t), lerp(o.sph0.phi, o.sph1.phi, t), lerp(o.sph0.theta, o.sph1.theta, t));
   // it sits below the middle, with room for the words above
-  o.to.set(k.x, k.y + 0.015, k.z).addScaledVector(o.arm.set(Math.sin(k.yaw), 0, Math.cos(k.yaw)), -dist * half * 0.5);
-  o.from.lerpVectors(f.target, o.to, t);
-  cam.position.setFromSpherical(o.sph).add(o.from);
-  cam.up.set(0, 1, 0); cam.lookAt(o.from);
+  return { at: new THREE.Vector3(k.x, k.y + 0.015, k.z).addScaledVector(new THREE.Vector3(Math.sin(k.yaw), 0, Math.cos(k.yaw)), -dist * half * 0.5), arm: new THREE.Spherical(dist, 0.98, k.yaw) };
 }
 /** How far from the screen the camera stops: close enough that the screen covers the whole window, unless the window's
     shape is so unlike the screen's that too much would be lost off its edges (a phone). */
@@ -183,94 +237,51 @@ function screenFillPose(cam) {
   const pos = centre.clone().addScaledVector(normal, dist);
   return { pos, normal, dist, quat: new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(pos, centre, up)) };
 }
-function fly(to, dur, done) {
-  const p0 = flyCam.position.clone(), q0 = flyCam.quaternion.clone();
+/** In front of the laptop's screen, which fills the window. */
+function screenStance(cam) {
+  const { pos, normal, dist } = screenFillPose(cam);
+  return { at: pos.clone().addScaledVector(normal, -dist), arm: new THREE.Spherical().setFromVector3(normal.clone().multiplyScalar(dist)) };
+}
+/** Square on to badge `i`, close enough to read it, with room beside it (or, on a tall screen, below it) for its details. */
+function badgeStance(cam, i) {
+  const b = badges[i], tall = cam.aspect < 0.9, t = Math.tan(THREE.MathUtils.degToRad(cam.fov / 2));
+  const dist = Math.max(CARD.h / (tall ? 0.3 : 0.46) / 2 / t, CARD.w / (tall ? 0.62 : 0.3) / 2 / (t * cam.aspect));
+  const at = b.at.clone(), right = new THREE.Vector3().crossVectors(b.out, UP).negate().normalize();
+  if (tall) at.addScaledVector(b.up, -dist * t * 0.36); else at.addScaledVector(right, dist * t * cam.aspect * 0.4);
+  return { at, arm: new THREE.Spherical().setFromVector3(b.out.clone().multiplyScalar(dist)) };
+}
+/** Swings the camera from where it is to the stance `to()`, asked for every frame in case the window is resized on the way. */
+function fly(from, to, dur, done) { tween(dur, k => swing(flyCam, from, to(), ease.inOutCubic(k)), done); }
+/** The same, but gliding straight there: up to the shelf there's nothing to swing round, and swinging would dip under the table. */
+const posOf = st => new THREE.Vector3().setFromSpherical(st.arm).add(st.at);
+function glide(from, to, dur, done) {
+  const p0 = posOf(from), a0 = from.at.clone();
   tween(dur, k => {
-    const e = ease.inOutCubic(k), { pos, quat } = to();        // asked for every frame, in case the window is resized on the way
-    flyCam.position.lerpVectors(p0, pos, e);
-    flyCam.quaternion.slerpQuaternions(q0, quat, e);
+    const e = ease.inOutCubic(k), b = to();
+    flyCam.position.lerpVectors(p0, posOf(b), e); flyCam.position.y += 0.06 * Math.sin(Math.PI * e);
+    flyCam.up.set(0, 1, 0); flyCam.lookAt(new THREE.Vector3().lerpVectors(a0, b.at, e));
   }, done);
 }
 
-/* ================================================================== turning the laptop */
-let mode = 'desk';           // desk → zooming → os → opening → detail → closing → os → zooming → desk, or desk → turning → keys → turning → desk
+/* ================================================================== where we are */
+let mode = 'desk';           // desk → zooming → os → opening → detail → closing → os → zooming → desk, or desk → turning → keys (or badge) → turning → desk
+let badgeAt = -1;            // which badge we're in front of
 let wanted = -1, wantedItem = -1;   // the section, and the item in it, to open once the laptop's screen has been reached
-let revealed = false, arriving = true, falling = false;   // `falling`: something on the desk has moved this frame
+let revealed = false, falling = false;   // `falling`: something on the desk has moved this frame
 const raycaster = new THREE.Raycaster(), ndc = new THREE.Vector2();
 
-// The pad falls flat on the desk, the laptop comes spinning down onto it, the mouse drops in beside it and a can rolls up behind.
-const SEAT = laptop.position.y, YAW_FROM = LAPTOP_YAW - Math.PI * 2 * 1.25, LAPTOP_AT = 0.55, LAPTOP_LANDS = 1.5;
-function introAt(t) {
-  gear.fall(t);
-  const s = clamp01((t - LAPTOP_AT) / LAPTOP_LANDS);
-  laptop.visible = s > 0;
-  laptop.position.y = SEAT + 0.62 * Math.pow(1 - s, 3);
-  if (arriving) laptop.rotation.y = YAW_FROM + (LAPTOP_YAW - YAW_FROM) * ease.outQuart(clamp01((t - LAPTOP_AT) / 3.6));
-  falling = true;
-}
+// Everything's already in its place but the can, which is thrown on to the table and rolls along it, and the Roadrunner, which comes down out of the sky.
+const READY = 2.4;                                             // seconds until things can be chosen: the Roadrunner is still on its way down
+function introAt(t) { gear.arrive(t); falling = true; }
 function startIntro() {
   const reveal = () => { if (revealed) return; revealed = true; if (wanted >= 0) zoomIn(); else hintEl.classList.add('show'); };
   if (reduceMotion) { reveal(); return; }
-  const wait = 0.35, dur = Math.max(LAPTOP_AT + 3.6, gear.ALL_END);   // until the dark has mostly lifted
+  const wait = 0.35, dur = gear.END;                           // until the dark has mostly lifted
   tween(wait + dur, k => {
     const t = k * (wait + dur) - wait;
     introAt(t);
-    if (t > gear.END) reveal();                          // everything has landed and the laptop is all but still
-  }, () => { arriving = false; });
-}
-
-// Spinning works like grabbing a turntable: the point under the cursor on the desk turns around the
-// laptop's centre, so circling the mouse keeps it spinning. No limit on how far it turns.
-let spin = null;             // the drag in progress
-let yawVel = 0;              // how fast it's turning, in radians a second
-const spinPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -(DESK_Y + 0.0035)), spinHit = new THREE.Vector3();
-function spinDelta(e) {
-  const dxPx = e.clientX - spin.lastX;
-  spin.lastX = e.clientX;
-  const hit = raycaster.ray.intersectPlane(spinPlane, spinHit);
-  if (!hit) { spin.ang = null; return dxPx * 0.0065; }        // above the horizon: plain sideways drag
-  const dx = hit.x - laptop.position.x, dz = hit.z - laptop.position.z;
-  const ang = Math.atan2(dx, dz), r = Math.hypot(dx, dz);
-  let d = dxPx * 0.0065;
-  if (spin.ang != null) {
-    let da = ang - spin.ang;
-    da = ((da + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
-    const w = clamp01((r - 0.05) / 0.12);                      // right at the centre the angle is unreliable
-    d = da * w + d * (1 - w);
-    // far from the laptop a big drag is only a small angle, so keep a minimum speed
-    const floor = Math.abs(dxPx) * 0.004;
-    if (d !== 0 && Math.abs(d) < floor) d = Math.sign(d) * floor;
-  }
-  spin.ang = ang;
-  return d;
-}
-function turnLaptop(dt) {
-  if (spin) {
-    laptop.rotation.y += spin.turn;
-    // the speed it's let go at: recent movement only, so holding still first means no throw
-    yawVel += (spin.turn / dt - yawVel) * (1 - Math.exp(-dt * 22));
-    spin.turn = 0;
-  } else if (Math.abs(yawVel) > 0.002) {
-    laptop.rotation.y += yawVel * dt;
-    yawVel *= Math.exp(-dt * 5);
-  } else yawVel = 0;
-}
-
-/* ================================================================== moving the mouse */
-// The mouse goes where it's dragged, as far as the pad lets it, and the cursor on the laptop goes along.
-let grab = null;
-const REACH = 1.7;                                             // how much further the cursor goes than the pointer
-const grabPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0)), grabHit = new THREE.Vector3();
-function grabMouse(e, at) {
-  grab = { id: e.pointerId, x: e.clientX, y: e.clientY, dx: gear.mouseAt.x - at.x, dz: gear.mouseAt.z - at.z };
-  grabPlane.constant = -at.y;
-  cursor.move(0, 0);
-}
-function dragMouse(e) {
-  if (raycaster.ray.direction.y < -0.02 && raycaster.ray.intersectPlane(grabPlane, grabHit)) gear.moveMouse(grabHit.x + grab.dx, grabHit.z + grab.dz);
-  const perPx = REACH * 2 * Math.tan(THREE.MathUtils.degToRad(photoCam.fov / 2)) * photoCam.position.distanceTo(laptop.position) / view.h;
-  cursor.move((e.clientX - grab.x) * perPx, (grab.y - e.clientY) * perPx);
-  grab.x = e.clientX; grab.y = e.clientY;
+    if (t > READY) reveal();
+  });
 }
 
 /* ================================================================== input */
@@ -284,49 +295,53 @@ function screenUnderPointer() {
   return hit ? { px: hit.uv.x * CW, py: (1 - hit.uv.y) * CH } : null;
 }
 
-canvas.addEventListener('pointerleave', () => { if (hovered && mode === 'desk') choose(null); hovered = null; });
+// Dragging looks around the room. Without a button down, the view leans very slightly after the pointer.
+let drag = null;
+canvas.addEventListener('pointerleave', () => { look.toLeanX = look.toLeanY = 0; if (hovered && mode === 'desk') choose(null); hovered = null; });
 canvas.addEventListener('pointerdown', e => {
   if (mode === 'os') { setRay(e); const s = screenUnderPointer(); os.pointer(s?.px, s?.py, 'click'); return; }
   if (mode === 'keys') { leaveKeyboard(); return; }
-  if (!revealed || mode !== 'desk' || spin || grab) return;
+  if (mode === 'badge') {                                       // the badge itself opens its page; another one goes to it; anywhere else goes back
+    setRay(e); const on = picker.hit(raycaster.ray), j = badges.findIndex(b => b.name === on);
+    if (j === badgeAt) openBadge(); else if (j >= 0) toBadge(j); else leaveBadge();
+    return;
+  }
+  if (!revealed || mode !== 'desk' || drag) return;
   setRay(e);
   canvas.setPointerCapture(e.pointerId);
-  const onMouse = gear.mouseHit(raycaster.ray), on = picker.hit(raycaster.ray);
-  if (onMouse) { grabMouse(e, onMouse); canvas.style.cursor = 'grabbing'; return; }
-  arriving = false;
-  // a drag spins the laptop; a click on something that can be chosen (see endPointer) chooses it
-  spin = { id: e.pointerId, lastX: e.clientX, ang: null, turn: 0, x0: e.clientX, y0: e.clientY, on, moved: false };
-  spinDelta(e);
-  yawVel = 0;
-  canvas.style.cursor = 'grabbing';
+  // a click on something that can be chosen (see endPointer) chooses it; anything further is a drag
+  drag = { id: e.pointerId, x: e.clientX, y: e.clientY, yaw: look.toYaw, pitch: look.toPitch, on: picker.hit(raycaster.ray), moved: false };
 });
 canvas.addEventListener('pointermove', e => {
-  if (grab) {
-    if (e.pointerId === grab.id) { setRay(e); dragMouse(e); }
-  } else if (spin) {
-    if (e.pointerId !== spin.id) return;
-    setRay(e);
-    if (spin.moved) { spin.turn += spinDelta(e); return; }
-    if (spin.on && Math.hypot(e.clientX - spin.x0, e.clientY - spin.y0) < 6) return;
-    spin.moved = true;
-    choose(null);
-    spinDelta(e);                                              // start from here, without a jump
+  if (drag) {
+    if (e.pointerId !== drag.id) return;
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    if (!drag.moved) {
+      if (Math.hypot(dx, dy) < 6) return;
+      drag.moved = true; hovered = null; choose(null); hintEl.classList.remove('show'); canvas.style.cursor = 'grabbing';
+    }
+    const perPx = 1.15 * THREE.MathUtils.degToRad(photoCam.fov) / view.h;      // the room follows the pointer
+    look.toYaw = THREE.MathUtils.clamp(drag.yaw + dx * perPx, -look.right, look.left);
+    look.toPitch = THREE.MathUtils.clamp(drag.pitch + dy * perPx, -look.down, look.up);
   } else if (mode === 'os') {
     setRay(e);
     const s = screenUnderPointer();
     canvas.style.cursor = os.pointer(s?.px, s?.py, 'move') ? 'pointer' : '';
+  } else if (mode === 'badge') {
+    setRay(e);
+    canvas.style.cursor = picker.hit(raycaster.ray) === badges[badgeAt].name ? 'pointer' : '';
   } else if (mode === 'desk' && revealed) {
     setRay(e);
-    const on = gear.mouseHit(raycaster.ray) ? null : picker.hit(raycaster.ray);
+    if (!reduceMotion && e.pointerType === 'mouse') { look.toLeanX = ndc.x * 0.05; look.toLeanY = ndc.y * 0.025; }
+    const on = picker.hit(raycaster.ray);
     if (on !== hovered) { hovered = on; choose(on); }          // resting on nothing leaves a choice made with the keys alone
     canvas.style.cursor = on ? 'pointer' : 'grab';
   }
 });
 function endPointer(e) {
-  if (grab && e.pointerId === grab.id) { grab = null; cursor.hide(); canvas.style.cursor = ''; return; }
-  if (!spin || e.pointerId !== spin.id) return;
-  const click = !spin.moved && e.type === 'pointerup' && spin.on;
-  spin = null;
+  if (!drag || e.pointerId !== drag.id) return;
+  const click = !drag.moved && e.type === 'pointerup' && drag.on;
+  drag = null;
   canvas.style.cursor = '';
   if (click) go(click);
 }
@@ -344,7 +359,7 @@ canvas.addEventListener('wheel', e => {
 window.addEventListener('keydown', e => {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   if (mode === 'desk') {
-    if (!revealed || spin || grab) return;
+    if (!revealed || drag) return;
     const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key], { names, chosen } = picker;
     if (step) { e.preventDefault(); choose(names[chosen ? (names.indexOf(chosen) + step + names.length) % names.length : step > 0 ? 0 : names.length - 1]); }
     else if (e.key === 'Escape') choose(null);
@@ -354,12 +369,19 @@ window.addEventListener('keydown', e => {
     if (['Escape', 'Backspace'].includes(e.key)) { e.preventDefault(); leaveKeyboard(); }
     else if (e.key === 'Enter' && !e.repeat && !e.target.closest?.('a, button')) { e.preventDefault(); document.querySelector('#typing a').click(); }
   }
+  else if (mode === 'badge') {
+    const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+    if (step) { e.preventDefault(); toBadge((badgeAt + step + badges.length) % badges.length); }
+    else if (['Escape', 'Backspace'].includes(e.key)) { e.preventDefault(); leaveBadge(); }
+    else if ((e.key === 'Enter' || e.key === ' ') && !e.repeat && !e.target.closest?.('a, button')) { e.preventDefault(); openBadge(); }
+  }
   else if (mode === 'os') { if (os.key(e)) e.preventDefault(); }
   else if ((mode === 'detail' || (mode === 'opening' && wantDetail)) && ['Escape', 'Backspace', 'ArrowLeft'].includes(e.key)) { e.preventDefault(); if (!e.repeat) leaveDetail(); }
 });
 
 /* ================================================================== choosing something on the desk */
 const CALLED = { keyboard: 'Keyboard: take a typing test', roadrunner: 'Roadrunner: my work at Anduril', mac: 'Laptop: look around' };
+for (const b of badges) CALLED[b.name] = `Badge: ${b.item.title}`;
 let hovered = null;
 function choose(name) {
   if (name === picker.chosen) return;
@@ -368,6 +390,8 @@ function choose(name) {
 }
 function go(name) {
   if (name === 'keyboard') { toKeyboard(); return; }
+  const j = badges.findIndex(b => b.name === name);
+  if (j >= 0) { toBadge(j); return; }
   if (name === 'roadrunner') {
     wanted = SECTIONS.findIndex(s => s.items.some(i => i.visual === 'craft'));
     wantedItem = SECTIONS[wanted].items.findIndex(i => i.visual === 'craft');
@@ -376,28 +400,58 @@ function go(name) {
 }
 
 /* ---------- round to the keyboard, and back ---------- */
-let turned = 0;
-function turnTo(to, done) {
-  const from = turned;
-  mode = 'turning';
-  tween(1.5, k => { turned = from + (to - from) * ease.inOutCubic(k); keyboardPose(flyCam, turned); }, done);
-}
 function toKeyboard() {
-  spin = grab = null; yawVel = 0; arriving = false; hovered = null;
-  choose(null); cursor.hide();
+  drag = null; hovered = null;
+  choose(null);
   hintEl.classList.remove('show');
   canvas.style.cursor = '';
-  flyCam.copy(photoCam); activeCam = flyCam; turned = 0;
-  turnTo(1, () => { mode = 'keys'; document.body.classList.add('typing'); if (wanted >= 0) zoomIn(); });
+  flyCam.copy(photoCam); activeCam = flyCam;
+  mode = 'turning';
+  fly(home(), () => keyboardStance(flyCam), 2.2, () => { mode = 'keys'; document.body.classList.add('typing'); if (wanted >= 0) zoomIn(); });
 }
 function leaveKeyboard() {
   document.body.classList.remove('typing');
-  turnTo(0, () => { mode = 'desk'; activeCam = photoCam; if (wanted >= 0) zoomIn(); });
+  mode = 'turning';
+  fly(keyboardStance(flyCam), home, 2.2, () => { mode = 'desk'; activeCam = photoCam; if (wanted >= 0) zoomIn(); });
 }
+
+/* ---------- up to a badge on the shelf, and back ---------- */
+const badgeEl = document.getElementById('badge');
+function showBadge(i) {
+  const { item } = badges[i], roles = item.roles ?? [];
+  badgeEl.querySelector('.badge-company').textContent = item.title;
+  badgeEl.querySelector('.badge-role').textContent = roles.map(r => r.title).join(' · ');
+  badgeEl.querySelector('.badge-when').textContent = roles.map(r => r.meta).filter(Boolean).join(' · ');
+  document.body.classList.add('badging');
+}
+function toBadge(i) {
+  const along = mode === 'badge', from = along ? badgeStance(flyCam, badgeAt) : home();      // `along`: from one badge to the next
+  if (mode === 'desk') { drag = null; hovered = null; choose(null); hintEl.classList.remove('show'); canvas.style.cursor = ''; flyCam.copy(photoCam); activeCam = flyCam; }
+  document.body.classList.remove('badging');
+  mode = 'turning'; badgeAt = i;
+  glide(from, () => badgeStance(flyCam, i), along ? 0.9 : 2.0, () => {
+    mode = 'badge'; showBadge(i); picker.choose(badges[i].name);
+    if (wanted >= 0) zoomIn();
+  });
+}
+function leaveBadge() {
+  if (mode !== 'badge') return;
+  document.body.classList.remove('badging'); picker.choose(null);
+  mode = 'turning';
+  glide(badgeStance(flyCam, badgeAt), home, 2.0, () => { mode = 'desk'; activeCam = photoCam; badgeAt = -1; if (wanted >= 0) zoomIn(); });
+}
+/** On to the company's own page: over to the laptop, into its screen and through to the page. */
+function openBadge() {
+  if (mode !== 'badge') return;
+  wanted = EXPERIENCE; wantedItem = badgeAt;
+  zoomIn();
+}
+badgeEl.querySelector('.badge-open').addEventListener('click', openBadge);
+badgeEl.querySelector('.badge-back').addEventListener('click', leaveBadge);
 
 /* ================================================================== the links at the top right */
 for (const b of document.querySelectorAll('#links button')) b.addEventListener('click', () => {
-  if (!['desk', 'keys', 'turning'].includes(mode)) return;
+  if (!['desk', 'keys', 'turning', 'badge'].includes(mode)) return;
   wanted = SECTIONS.findIndex(s => s.title === b.dataset.opens);
   b.blur();
   if (revealed) zoomIn();                                      // otherwise as soon as everything has landed, or the camera has
@@ -405,27 +459,22 @@ for (const b of document.querySelectorAll('#links button')) b.addEventListener('
 
 /* ================================================================== into the screen and back */
 function zoomIn() {
-  if (mode !== 'desk' && mode !== 'keys') return;
+  if (mode !== 'desk' && mode !== 'keys' && mode !== 'badge') return;
+  const mode0 = mode, SWING = mode0 === 'keys' ? 1.6 : 2.5;
   if (mode === 'desk') flyCam.copy(photoCam);
-  document.body.classList.remove('typing');
+  document.body.classList.remove('typing', 'badging');
   choose(null); hovered = null;
   mode = 'zooming';
   document.body.classList.add('zoomed');
-  spin = grab = null; yawVel = 0; arriving = false;
-  cursor.hide();
+  drag = null;
   hintEl.classList.remove('show');
   canvas.style.cursor = '';
   activeCam = flyCam;
-  // if the screen is turned away, the laptop comes round to face us on the way in
-  const { normal } = screenFillPose(flyCam), yaw = laptop.rotation.y;
-  if (normal.dot(flyCam.position.clone().sub(laptop.position).normalize()) < 0.45) {
-    const to = LAPTOP_YAW + Math.round((yaw - LAPTOP_YAW) / (Math.PI * 2)) * Math.PI * 2;
-    tween(1.3, k => { laptop.rotation.y = yaw + (to - yaw) * ease.inOutCubic(k); });
-  }
-  fly(() => screenFillPose(flyCam), 1.9);
+  fly(mode0 === 'keys' ? keyboardStance(flyCam) : mode0 === 'badge' ? badgeStance(flyCam, badgeAt) : home(), () => screenStance(flyCam), SWING);
+  badgeAt = -1;
   // the points stream into the menu's names as the screen comes closer, and the names print as they land
   menuShown(1);
-  tween(2.1, setMorph, () => { cloud.alpha = 0; mode = 'os'; if (wanted >= 0) os.open(wanted); wanted = -1; });
+  tween(SWING + 0.2, k => setMorph(clamp01((k - 0.4) / 0.6)), () => { cloud.alpha = 0; mode = 'os'; if (wanted >= 0) os.open(wanted); wanted = -1; });
 }
 
 function leaveScreen() {
@@ -435,8 +484,8 @@ function leaveScreen() {
   canvas.style.cursor = '';
   const away = () => {
     cloud.alpha = 1;
-    tween(1.7, k => setMorph(1 - k));
-    fly(() => ({ pos: photoCam.position, quat: photoCam.quaternion }), 1.9, () => { mode = 'desk'; activeCam = photoCam; });
+    tween(1.4, k => setMorph(1 - k));
+    fly(screenStance(flyCam), home, 2.5, () => { mode = 'desk'; activeCam = photoCam; });
   };
   // with a section open, fade over to the plain menu first, which is what turns back into points
   if (os.state.focus === 'nav') { os.home(); os.update(0); away(); return; }
@@ -505,13 +554,14 @@ function resize() {
   const ratio = Math.min(devicePixelRatio, 1.5) * quality;
   renderer.setPixelRatio(ratio);
   renderer.setSize(view.w, view.h, false);
-  backdrop.resize();
+  room.resize();
   resizeWorld(canvas.width, canvas.height);
   picker.resize(canvas.width, canvas.height, ratio);
   fitPhotoCam();
   flyCam.aspect = view.w / view.h; flyCam.fov = photoCam.fov; flyCam.updateProjectionMatrix();
   frameScreen(flyCam);
-  if (mode === 'keys') keyboardPose(flyCam, 1);
+  if (mode === 'keys') { const k = keyboardStance(flyCam); swing(flyCam, k, k, 1); }
+  if (mode === 'badge') { const k = badgeStance(flyCam, badgeAt); swing(flyCam, k, k, 1); }
   if (mode === 'os') { const p = screenFillPose(flyCam); flyCam.position.copy(p.pos); flyCam.quaternion.copy(p.quat); }
   detail.resize(view.w, view.h, ratio);
   stale = true;
@@ -522,7 +572,7 @@ window.addEventListener('resize', resize);
 const pace = { sum: 0, n: 0, before: 0, done: reduceMotion };
 function keepPace(raw) {
   if (pace.done) return;
-  if (raw > 0.25 || tweens.length || spin || grab || (mode !== 'desk' && mode !== 'detail')) { pace.sum = pace.n = 0; return; }   // never while something is moving
+  if (raw > 0.25 || tweens.length || looking || drag || (mode !== 'desk' && mode !== 'detail')) { pace.sum = pace.n = 0; return; }   // never while something is moving
   pace.sum += raw; pace.n++;
   if (pace.sum < 1.2) return;
   const frame = pace.sum / pace.n;
@@ -533,34 +583,33 @@ function keepPace(raw) {
 }
 
 /* ================================================================== drawing */
-let shadowYaw = null, drawnMenu = -1, mirrorCam = null, mirrorAge = 0;
+let shadowsDrawn = false, drawnMenu = -1, mirrorCam = null, mirrorAge = 0;
 function drawDesk(dt = 0) {
-  const moved = falling || laptop.rotation.y !== shadowYaw;
+  const moved = falling || !shadowsDrawn;
   renderer.shadowMap.needsUpdate = moved;
   // the reflection: every frame while something or the camera is moving, otherwise just often enough for the idle dots
-  mirror.fresh = moved || stale || tweens.length > 0 || activeCam !== mirrorCam || ++mirrorAge >= 4;
+  mirror.fresh = moved || stale || tweens.length > 0 || looking || activeCam !== mirrorCam || ++mirrorAge >= 4;
   if (mirror.fresh) { mirrorAge = 0; mirrorCam = activeCam; }
-  shadowYaw = laptop.rotation.y; falling = false;
+  shadowsDrawn = true; falling = false;
   renderer.clear();
-  backdrop.render();
+  room.render(activeCam);
   renderer.clearDepth();
   renderer.render(scene, activeCam);
-  picker.draw(activeCam, dt, moved || stale || tweens.length > 0);
+  picker.draw(activeCam, dt, moved || stale || looking || tweens.length > 0);
 }
 function drawDetail(dt) {
   renderer.render(darkScene, flatCam);
   detail.update(dt);
   detail.render();
 }
-let sliding = false;
+let looking = false;
 function draw(dt) {
   runTweens(dt);
-  turnLaptop(dt);
+  looking = mode === 'desk' && lookAround(dt);
   if (mode === 'detail') { renderer.clear(); drawDetail(dt); return; }
   os.update(dt);
   if (!reduceMotion) cloud.update(dt);
   if (mode === 'os' && wantedItem >= 0 && !os.state.moving) { const i = wantedItem; wantedItem = -1; os.choose(i); }
-  if (mode === 'desk' || mode === 'zooming' || mode === 'turning') { sliding = gear.slide(dt); if (sliding) falling = true; cursor.update(dt, cloud.touch); }
   // the menu sits still most of the time, and then there's nothing to draw
   if (mode === 'os' && !tweens.length && !stale && os.texture.version === drawnMenu) return;
   drawnMenu = os.texture.version;
@@ -572,11 +621,13 @@ function draw(dt) {
 /* ================================================================== get everything ready, then start */
 /** Compiles every shader and uploads every texture, so that nothing has to wait for them later. */
 async function warmUp() {
-  await Promise.all([compile(photoCam), detail.prepare()]);
+  await Promise.all([room.compile(photoCam), compile(photoCam), detail.prepare()]);
+  room.warm(photoCam);
   setMorph(0.5); drawDesk(); setMorph(0);
   picker.warm(photoCam);
   renderer.render(darkScene, flatCam);
   detail.warm();
+  if (LIGHT) letGo(renderer, [room.scene, room.slab, gear.group, laptop]);
   renderer.getContext().readPixels(0, 0, 1, 1, 0x1908, 0x1401, new Uint8Array(4));   // wait until it has really been drawn
 }
 resize();
@@ -586,14 +637,14 @@ drawDesk();
 await nextFrame(); await nextFrame();                        // let the browser settle
 
 // read-only hook for automated tests
-window.__desk = { state: () => ({ mode, revealed, chosen: picker.chosen, yaw: laptop.rotation.y, yawVel, quality, os: os.state, morph: cloud.morph, mouse: gear.mouseAt.toArray(), cursor: cursor.group.position.toArray() }) };
+window.__desk = { state: () => ({ mode, revealed, chosen: picker.chosen, look: { ...look }, quality, os: os.state, morph: cloud.morph, calls: renderer.info.render }) };
 
 document.body.classList.add('ready', 'named');
 startIntro();
 let last = performance.now(), due = last;
 renderer.setAnimationLoop(now => {
   // With nothing but slow movement to show, 60 frames a second is plenty, however fast the display is.
-  if (!(tweens.length || spin || grab || sliding || yawVel)) {
+  if (!(tweens.length || drag || looking)) {
     if (now < due - 3) return;
     due = Math.max(due + 1000 / 60, now);
   } else due = now;
