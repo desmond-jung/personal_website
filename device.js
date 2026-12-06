@@ -17,3 +17,16 @@ export function fit(source, most) {
   else source.close?.();
   return c;
 }
+
+/** Empties the pictures and canvases behind everything in `roots` once the graphics card has its own copy, which is all
+    that's drawn from. Only for things whose pictures never change and that only this renderer draws. */
+export function letGo(renderer, roots) {
+  const textures = new Set();
+  for (const root of roots) root.traverse(o => {
+    for (const m of [].concat(o.material ?? [])) for (const t of Object.values(m)) if (t?.isTexture && !t.isRenderTargetTexture && (t.image?.getContext || t.image?.close)) textures.add(t);
+  });
+  for (const t of textures) renderer.initTexture(t);
+  for (const { image } of textures) if (image.getContext) image.width = image.height = 0; else image.close();
+  // should the graphics card ever lose them, only loading the page again brings them back
+  renderer.domElement.addEventListener('webglcontextrestored', () => location.reload());
+}

@@ -3,11 +3,12 @@ import { curve, grid, canvasTexture, merge } from './kit.js';
 import { createCan } from './can.js';
 import { buildKeyboard, underKeyboard, SIZE } from './keyboard.js';
 import { createLander } from './lander.js';
+import { createBible } from './bible.js';
 import { contact, deskStudio, filmic } from './shine.js';
 
-/* What lands on the desk around the laptop (the can is in can.js): a SteelSeries QcK XL (900 × 300 mm of black cloth), a Logitech G703
-   and (in keyboard.js) an AULA F75, and (in lander.js) a little Roadrunner
-   that flies in to the back left.
+/* What's on the desk around the laptop (the can is in can.js): a SteelSeries QcK XL (900 × 300 mm of black cloth), a Logitech G703
+   and (in keyboard.js) an AULA F75, (in lander.js) a little Roadrunner
+   that flies in, and (in bible.js) a Bible that falls open.
    They're drawn from scratch after the makers' photos: the mouse's outline, height and seams were measured off its top and side views. */
 
 const { clamp, smoothstep, lerp } = THREE.MathUtils;
@@ -187,141 +188,58 @@ export function buildPad() {
   const faces = [[top, new THREE.MeshPhysicalMaterial({ map, roughness: 0.95, specularIntensity: 0.68, envMapIntensity: 0.8, side: THREE.DoubleSide })],
                  [side, new THREE.MeshStandardMaterial({ color: 0x101113, roughness: 1, envMapIntensity: 0.9, side: THREE.DoubleSide })]];
   const pad = new THREE.Group();
-  for (const [g, m] of faces) { g.userData.flat = g.attributes.position.array.slice(); pad.add(noFade(new THREE.Mesh(g, m))); }
-  /** Bends it: `lift(x, z)` is how far above the desk each point is. */
-  pad.bend = lift => {
-    for (const [g] of faces) {
-      const at = g.attributes.position, f = g.userData.flat;
-      for (let i = 0; i < at.count; i++) at.setY(i, f[i * 3 + 1] + lift(f[i * 3], f[i * 3 + 2]));
-      at.needsUpdate = true; g.computeVertexNormals();
-    }
-  };
+  for (const [g, m] of faces) pad.add(noFade(new THREE.Mesh(g, m)));
   return pad;
 }
 
-/* ================================================================== falling onto the desk */
-const G = 9.81;
-
-/** The pad, the mouse, the keyboard and the can where they end up. fall(t) puts them where they are t seconds after being let go. */
+/* ================================================================== where it all goes */
+/** Everything round the laptop, as whoever sits at it sees it. arrive(t) puts the can and the Roadrunner where they are t seconds after the page opens. */
 export function createGear(renderer, deskY) {
-  const env = deskStudio(renderer), pad = buildPad(), mouse = buildMouse(env), can = createCan(env, deskY, { x: 0.302, z: -0.262, roll: 0.5 }), keys = buildKeyboard(env), group = new THREE.Group().add(pad, mouse, can, keys);
-  const PERCH = { wide: { x: -0.435, z: -0.27, yaw: 0.5 }, tall: { x: -0.345, z: -0.31, yaw: 0.45 } };
+  const env = deskStudio(renderer), pad = buildPad(), mouse = buildMouse(env), can = createCan(env, deskY, { x: 0.53, z: -0.2, roll: 0.5 }), keys = buildKeyboard(env), group = new THREE.Group().add(pad, mouse, can, keys);
+  const PERCH = { wide: { x: -0.62, z: -0.29, yaw: 0.5 + Math.PI }, tall: { x: -0.46, z: -0.3, yaw: 0.45 + Math.PI } };
   const lander = createLander(env, deskY, PERCH.wide);
   group.add(lander.group);
+  // the Bible lands open on the left-hand end of the table, the right way up for whoever's looking in from the door
+  const bible = createBible(env, deskY, { x: 0.74, z: 0.08, yaw: Math.PI - 0.12 });
+  group.add(bible.group);
+  const top = deskY + PAD.t;
   pad.position.set(-0.075, deskY, 0.02);
-  const rest = { x: 0.292, z: -0.018, yaw: -0.1 }, top = deskY + PAD.t;
+  mouse.position.set(0.292, top, -0.018); mouse.rotation.y = -0.1;
+  // the keyboard is over on the left, askew; tall screens have less room beside the laptop
+  const WIDE = { x: -0.408, z: 0.012, yaw: -0.43 }, TALL = { x: -0.312, z: 0, yaw: -1.27 };
+  let KEYS = WIDE, now = 99;
 
-  // the pad comes down left end first, and the rest of it slaps flat after it, on a cushion of air
-  const PAD_LANDS = 0.5, PAD_FLAT = 0.62;
-  const lift = t => (x, z) => {
-    const u = x / PAD.w + 0.5, v = z / PAD.d;
-    const lands = PAD_LANDS + 0.15 * u + 0.02 * v;                               // when this point gets there
-    const left = Math.max(0, lands - t), drop = 0.5 * G * 0.55 * (left * left + left * 0.35);
-    const after = t - lands, flutter = after > 0 && after < 0.3 ? 0.011 * u * u * Math.pow(Math.sin(after / 0.3 * Math.PI), 2) : 0;
-    return drop + flutter + 0.012 * Math.sin(u * 7 + t * 9) ** 2 * Math.min(1, left * 5);
-  };
-
-  // the mouse: a drop, then two smaller and smaller hops, rocking from one edge to another until it's flat
-  const MOUSE_AT = 1.75, hops = [0.34, 0.16, 0.075], tilt = [[0.42, -0.5], [-0.13, 0.17], [0.05, -0.05], [0, 0]], FIRST = 0.36;
-  const corners = [];
-  for (const z of [2, 62, 114]) for (const x of [-27, 27]) corners.push(new THREE.Vector3(x / 1000, z === 2 ? 0.014 : 0, (z - LEN / 2) / 1000));
-  for (const x of [-32, 30]) corners.push(new THREE.Vector3(x / 1000, 0.012, 0.028));
-  const v = new THREE.Vector3(), m = new THREE.Matrix4();
-  mouse.rotation.order = 'YXZ';
-  function mouseAt(t) {
-    let hop = 0, k = 0, up = 0, rolled = 1;
-    if (t < FIRST) { k = Math.max(0, t) / FIRST; up = 0.5 * G * (FIRST * FIRST - Math.max(0, t) ** 2); }
-    else {
-      t -= FIRST;
-      for (hop = 1; hop <= hops.length && t > hops[hop - 1]; hop++) t -= hops[hop - 1];
-      if (hop > hops.length) { hop = hops.length; k = 1; } else { k = t / hops[hop - 1]; up = 0.5 * G * t * (hops[hop - 1] - t) * 0.8; }
-    }
-    const a = hop ? tilt[hop - 1] : [0.75, -0.9], b = hop ? tilt[hop] : tilt[0];
-    const total = hops.reduce((s, x) => s + x, 0), done = hop ? (hops.slice(0, hop - 1).reduce((s, x) => s + x, 0) + k * hops[hop - 1]) / total : 0;
-    rolled = 1 - (hop ? 0.25 + 0.75 * (1 - (1 - done) ** 2) : 0.25 * k);         // how far it still has to travel
-    mouse.rotation.set(lerp(a[0], b[0], k), rest.yaw + 0.55 * rolled, lerp(a[1], b[1], k));
-    m.makeRotationFromEuler(mouse.rotation);
-    let low = Infinity;
-    for (const c of corners) low = Math.min(low, v.copy(c).applyMatrix4(m).y);
-    mouse.position.set(rest.x + 0.045 * rolled, top - low + up, rest.z - 0.02 * rolled);
-  }
-
-  // the keyboard: over on the left, set down askew. It lands on its front edge, claps flat and gives one small hop.
-  const KEYS_AT = 0.85, KEYS_FALL = 0.34, KEYS_HOP = 0.17, WIDE = { x: -0.408, z: 0.012, yaw: -0.43 }, TALL = { x: -0.312, z: 0, yaw: -1.27 };
-  let KEYS = WIDE, keysT = 99;                                                // tall screens have less room beside the laptop
-  keys.rotation.order = 'YXZ';
-  function keysAt(t) {
-    keysT = t;
-    const k = clamp(t / KEYS_FALL, 0, 1), h = clamp((t - KEYS_FALL) / KEYS_HOP, 0, 1), left = 1 - k;
-    const up = 0.5 * G * KEYS_FALL * KEYS_FALL * (1 - k * k) + 0.007 * Math.sin(h * Math.PI);
-    const tip = t < KEYS_FALL ? 0.22 * (1 - k * k * k) + 0.07 * k : 0.07 * Math.pow(1 - Math.min(1, h * 2.5), 2);
-    keys.visible = t > 0;
-    keys.rotation.set(tip, KEYS.yaw - 0.3 * left * left, -0.06 * left);
-    keys.position.set(KEYS.x - 0.03 * left * left, top + up + Math.abs(Math.sin(tip)) * 0.07, KEYS.z);
-  }
-
-  const END = MOUSE_AT + FIRST + hops.reduce((s, x) => s + x, 0);
   // where they touch what's under them
-  const underMouse = contact(0.1, 0.165, 0.85), underCan = contact(0.06, 0.175, 0.9);
-  const underKeys = underKeyboard();
+  const underMouse = contact(0.1, 0.165, 0.85), underCan = contact(0.06, 0.175, 0.9), underKeys = underKeyboard();
   group.add(underMouse, underCan, underKeys);
-  underKeys.position.y = top + 0.0003;
-  underMouse.position.y = top + 0.0004; underCan.position.y = deskY + 0.0006;
-  function touch() {
-    const up = mouse.position.y - top;
-    underMouse.position.x = mouse.position.x; underMouse.position.z = mouse.position.z; underMouse.rotation.y = mouse.rotation.y;
-    underMouse.material.opacity = 0.85 * Math.max(0, 1 - up / 0.03); underMouse.visible = mouse.visible;
-    underCan.position.x = can.position.x; underCan.position.z = can.position.z; underCan.rotation.y = can.rotation.y;
-    underCan.visible = can.visible;
-    underKeys.position.x = keys.position.x; underKeys.position.z = keys.position.z; underKeys.rotation.y = keys.rotation.y;
-    underKeys.material.opacity = 0.8 * Math.max(0, 1 - (keys.position.y - top) / 0.05); underKeys.visible = keys.visible;
-  }
+  underMouse.position.set(mouse.position.x, top + 0.0004, mouse.position.z); underMouse.rotation.y = mouse.rotation.y;
+  underKeys.material.opacity = 0.8;
+  underCan.position.y = deskY + 0.0006;
 
-  const CAN_AT = 1.15;
-  let flat = false, landed = false, now = 99;
-  function fall(t) {
+  const CAN_AT = 0.15, BIBLE_AT = 0.5;
+  function arrive(t) {
     now = t;
-    pad.visible = t > 0;
-    if (t < PAD_LANDS + PAD_FLAT) { pad.bend(lift(t)); flat = false; } else if (!flat) { pad.bend(() => 0); flat = true; }
-    if (!landed) { mouse.visible = t > MOUSE_AT; mouseAt(t - MOUSE_AT); }
-    landed = t >= END;                                                         // from here on it's only moved by hand
     can.roll(t - CAN_AT);
-    keysAt(t - KEYS_AT);
     lander.fly(t);
-    touch();
+    bible.fall(t - BIBLE_AT);
+    underCan.position.x = can.position.x; underCan.position.z = can.position.z; underCan.rotation.y = can.rotation.y;
+    underCan.material.opacity = 0.9 * Math.max(0, 1 - can.up / 0.05); underCan.visible = can.visible && can.up < 0.05;
+  }
+  function layout(tall) {
+    KEYS = tall ? TALL : WIDE;
+    keys.position.set(KEYS.x, top, KEYS.z); keys.rotation.y = KEYS.yaw;
+    underKeys.position.set(KEYS.x, top + 0.0003, KEYS.z); underKeys.rotation.y = KEYS.yaw;
+    lander.place(tall ? PERCH.tall : PERCH.wide, now);
   }
 
-  /* ---------- moving the mouse by hand ---------- */
-  // It stays on the pad, and far enough to the right for the laptop to turn past it.
-  const ROOM = { x0: 0.26, x1: 0.337, z0: -0.064, z1: 0.104 }, goal = new THREE.Vector2(rest.x, rest.z);
-  const box = new THREE.Box3(new THREE.Vector3(-0.04, 0, -0.066), new THREE.Vector3(0.037, 0.05, 0.066)), ray = new THREE.Ray(), hit = new THREE.Vector3();
-
-  fall(99);
+  layout(false); arrive(99);
   return {
-    group, top, fall, END, ALL_END: Math.max(CAN_AT + can.END, lander.END),
-    layout(tall) { KEYS = tall ? TALL : WIDE; keysAt(keysT); lander.place(tall ? PERCH.tall : PERCH.wide, now); touch(); },
-    /** What can be chosen here (see pick.js). */
+    group, top, arrive, layout, END: Math.max(CAN_AT + can.END, lander.END, BIBLE_AT + bible.END),
+    /** What can be chosen here, from left to right (see pick.js). */
     things: {
       keyboard: { body: keys, boxes: [[keys, new THREE.Box3(new THREE.Vector3(-SIZE.w / 2, 0, -SIZE.d / 2), new THREE.Vector3(SIZE.w / 2, 0.028, SIZE.d / 2))]] },
       roadrunner: { body: lander.body, boxes: lander.boxes.map(b => [lander.body, b]) },
     },
     get keysAt() { return { x: KEYS.x, y: top, z: KEYS.z, yaw: KEYS.yaw }; },
-    /** Where a ray meets the mouse, if it does. */
-    mouseHit(r) {
-      mouse.updateWorldMatrix(true, false);
-      return ray.copy(r).applyMatrix4(m.copy(mouse.matrixWorld).invert()).intersectBox(box, hit) && hit.applyMatrix4(mouse.matrixWorld);
-    },
-    get mouseAt() { return mouse.position; },
-    moveMouse(x, z) { goal.set(clamp(x, ROOM.x0, ROOM.x1), clamp(z, ROOM.z0, ROOM.z1)); },
-    /** Slides it along; true while it's moving. */
-    slide(dt) {
-      if (!landed) return false;
-      const dx = goal.x - mouse.position.x, dz = goal.y - mouse.position.z, k = 1 - Math.exp(-dt * 30);
-      const yaw = rest.yaw - clamp(dx * 9, -0.16, 0.16), turn = (yaw - mouse.rotation.y) * (1 - Math.exp(-dt * 14));   // a hand turns it a little as it goes sideways
-      if (Math.abs(dx) + Math.abs(dz) < 1e-5 && Math.abs(turn) < 1e-5) return false;
-      mouse.position.x += dx * k; mouse.position.z += dz * k; mouse.rotation.y += turn;
-      touch();
-      return true;
-    },
   };
 }

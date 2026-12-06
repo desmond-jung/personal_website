@@ -8,3 +8,11 @@ blender-mcp/
 Thumbs.db
 desktop.ini
 .vscode/
+# what blender/room/build.sh downloads and makes on the way
+blender/room/tex/
+blender/room/out/
+blender/room/*.blend
+blender/room/*.png
+blender/room/*.np*
+blender/room/*.glb
+__pycache__/

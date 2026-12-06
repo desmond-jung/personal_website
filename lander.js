@@ -11,7 +11,7 @@ import { contact, filmic } from './shine.js';
 const { clamp, lerp, smoothstep } = THREE.MathUtils, V = (x, y, z) => new THREE.Vector3(x, y, z);
 const S = 0.0148;                                          // metres to one of the model's units: about 16 cm tall
 const FEET = -6.1, NOZZLE = -5.05;                         // along the model, from its middle
-const AT = 1.35, DOWN = 3.3, HIGH = 0.68;                  // when it appears, how long it takes to come down, from how far
+const AT = 0.45, DOWN = 3.4, HIGH = 1.75;                  // when it appears, how long it takes to come down, from how far
 
 /* ------------------------------------------------------------------ the airframe */
 function airframe(envMap) {

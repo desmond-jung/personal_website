@@ -114,26 +114,30 @@ export function buildCan(envMap) {
   return can;
 }
 
-/** The can, with roll(t) to put it where it is t seconds after being pushed. `rest`: where it stops, and which way up. */
+/** The can, with roll(t) to put it where it is t seconds after being thrown. `rest`: where it stops, and which way up. */
 export function createCan(envMap, deskY, rest) {
-  const can = buildCan(envMap), FAR = 1.6, TIME = 2.9, TURN = 0.95, STEPS = 160;
-  // it runs straight along the back, then swings round as it slows; worked out backwards from where it stops
+  const can = buildCan(envMap), FAR = 1.28, TIME = 2.9, TURN = 0.6, STEPS = 160;
+  const AIR = 0.62, FAST = 2 * FAR / TIME, HOP = 0.17;                         // it's in the air this long first, and hops once when it lands
+  // it runs straight along the table, then swings round as it slows; worked out backwards from where it stops
   const heading = s => TURN * Math.pow(s / FAR, 5);
   const path = [[rest.x, rest.z]];
   for (let i = STEPS; i > 0; i--) {
     const h = heading((i - 0.5) / STEPS * FAR), [x, z] = path[0], d = FAR / STEPS;
     path.unshift([x - Math.cos(h) * d, z - Math.sin(h) * d]);
   }
-  can.roll = t => {
+  can.up = 0;
+  can.roll = begun => {
+    const t = begun - AIR, fall = Math.max(0, -t), hop = Math.max(0, Math.min(1, t / HOP));
+    can.up = fall * (2.6 - 4.9 * fall) + 0.02 * Math.sin(hop * Math.PI);
     const k = Math.min(1, Math.max(0, t / TIME)), after = t - TIME * 0.93;
     let s = FAR * (1 - (1 - k) * (1 - k));                                     // slowing evenly
     if (after > 0) s -= 0.007 * Math.sin(after * 8) * Math.exp(-after * 3.4) * Math.min(1, after * 6);   // and rocking back as what's inside settles
-    s = Math.min(FAR, s);
-    const i = Math.min(STEPS - 1, Math.floor(s / FAR * STEPS)), f = s / FAR * STEPS - i;
-    can.visible = t > 0;
-    can.position.set(path[i][0] + (path[i + 1][0] - path[i][0]) * f, deskY + R, path[i][1] + (path[i + 1][1] - path[i][1]) * f);
-    can.rotation.set(0, -heading(s), rest.roll + (FAR - s) / R);
+    s = Math.min(FAR, s) - fall * FAST;
+    const i = Math.max(0, Math.min(STEPS - 1, Math.floor(s / FAR * STEPS))), f = s / FAR * STEPS - i;
+    can.visible = begun > 0;
+    can.position.set(path[i][0] + (path[i + 1][0] - path[i][0]) * f, deskY + R + can.up, path[i][1] + (path[i + 1][1] - path[i][1]) * f);
+    can.rotation.set(0, -heading(Math.max(0, s)), rest.roll + (FAR - s) / R);
   };
-  can.END = TIME + 1.1;
+  can.END = AIR + TIME + 1.1;
   return can;
 }

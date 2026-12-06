@@ -25,19 +25,28 @@ html, body {
   width: 100%;
   height: 100%;
   display: block;
-  touch-action: none;          /* so the laptop can be turned on touch screens */
+  touch-action: none;          /* so the room can be looked round on touch screens */
 }
-/* the studio floor is light: darken the bottom of the page so the scene settles and the credit reads */
+/* darken the foot of the page a little, so the credit reads */
 body::after {
   content: "";
   position: fixed;
   inset: auto 0 0 0;
-  height: 34vh;
+  height: 18vh;
   pointer-events: none;
-  background: linear-gradient(to top, rgba(5, 6, 8, 0.92), rgba(5, 6, 8, 0.62) 40%, rgba(5, 6, 8, 0));
+  background: linear-gradient(to top, rgba(5, 6, 8, 0.6), rgba(5, 6, 8, 0.25) 45%, rgba(5, 6, 8, 0));
   transition: opacity 0.6s ease;
 }
-body.zoomed::after { opacity: 0; }
+body::before {                 /* and the top, behind the name and the menu */
+  content: "";
+  position: fixed;
+  inset: 0 0 auto 0;
+  height: 17vh;
+  pointer-events: none;
+  background: linear-gradient(to bottom, rgba(5, 6, 8, 0.78), rgba(5, 6, 8, 0.45) 50%, rgba(5, 6, 8, 0));
+  transition: opacity 0.6s ease;
+}
+body.zoomed::before, body.zoomed::after { opacity: 0; }
 
 /* ---------- loader: covers the page until everything on it can be drawn without a hitch ---------- */
 #loader {
@@ -144,7 +153,7 @@ body.was-zoomed:not(.zoomed) #nameplate, .named.was-zoomed:not(.zoomed) #links {
 @media (max-width: 1150px) { #hint { top: calc(clamp(18px, 3.6vh, 40px) + 56px); } }   /* below the name, not beside it */
 @media (max-width: 560px) {    /* and the links below the name, too */
   #links { top: calc(clamp(18px, 3.6vh, 40px) + 34px); right: auto; left: 4px; }
-  #hint { top: calc(clamp(18px, 3.6vh, 40px) + 84px); }
+  #hint { top: calc(clamp(18px, 3.6vh, 40px) + 84px); padding: 9px 14px; font-size: 0.82rem; }
 }
 
 /* ---------- in front of the keyboard ---------- */
@@ -168,6 +177,57 @@ body.was-zoomed:not(.zoomed) #nameplate, .named.was-zoomed:not(.zoomed) #links {
 #typing a:hover, #typing a:focus-visible { color: #ffd02e; }
 #typing a:focus-visible { outline: 2px solid currentColor; outline-offset: 6px; border-radius: 6px; }
 body.typing #typing { opacity: 1; visibility: visible; transition: opacity 0.6s ease; }
+
+/* ---------- in front of a badge on the shelf ---------- */
+#badge {
+  position: fixed;
+  top: 50%;
+  right: clamp(16px, 7vw, 120px);
+  width: min(30vw, 420px);
+  transform: translate(0, -46%);
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.3s ease, transform 0.3s ease, visibility 0s 0.3s;
+}
+#badge-shade {                   /* the room behind the words steps back, so they can be read over the other badges */
+  position: fixed;
+  inset: 0 0 0 auto;
+  width: max(48vw, 540px);
+  background: linear-gradient(to left, rgba(5, 6, 8, 0.94), rgba(5, 6, 8, 0.9) 72%, rgba(5, 6, 8, 0));
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.3s ease;
+}
+body.badging #badge-shade { opacity: 1; transition: opacity 0.6s ease; }
+body.badging #badge { opacity: 1; visibility: visible; transform: translate(0, -50%); transition: opacity 0.6s ease, transform 0.6s var(--settle); }
+#badge p { margin: 0; }
+.badge-company { font: 800 clamp(2rem, 3.8vw, 3.6rem)/1.05 var(--retro); letter-spacing: -0.04em; text-transform: lowercase; color: #eceeec; }
+.badge-role { margin-top: 14px !important; font: 500 1.05rem/1.4 var(--retro); color: var(--ink); }
+.badge-when { margin-top: 4px !important; font: 500 0.9rem/1.4 var(--retro); color: var(--ink-soft); }
+.badge-when:empty { display: none; }
+#badge button {
+  margin: 26px 10px 0 0;
+  padding: 10px 16px;
+  border: 1px solid rgba(242, 244, 247, 0.22);
+  border-radius: 999px;
+  background: var(--pill);
+  color: var(--ink);
+  font: 500 0.95rem/1.2 var(--retro);
+  cursor: pointer;
+  transition: border-color 0.2s ease, color 0.2s ease;
+}
+#badge .badge-open { border-color: rgba(255, 208, 46, 0.6); }
+#badge button:hover, #badge button:focus-visible { border-color: #ffd02e; color: #ffd02e; }
+#badge button:focus-visible { outline: 2px solid #ffd02e; outline-offset: 3px; }
+#badge kbd { margin-left: 6px; font: 500 0.75rem var(--retro); color: var(--ink-soft); }
+#badge small { display: block; margin-top: 16px; font: 500 0.85rem/1.4 var(--retro); color: var(--ink-soft); }
+body.badging .credit { opacity: 0; pointer-events: none; }
+@media (max-aspect-ratio: 9/10) {    /* a tall screen: under the badge */
+  #badge { top: auto; bottom: clamp(20px, 5vh, 48px); left: 16px; right: 16px; width: auto; transform: translate(0, 8px); text-align: center; }
+  #badge-shade { inset: auto 0 0; width: auto; height: 52vh; background: linear-gradient(to top, rgba(5, 6, 8, 0.9), rgba(5, 6, 8, 0.8) 60%, rgba(5, 6, 8, 0)); }
+  body.badging #badge { transform: none; }
+  #badge button { margin: 18px 5px 0; }
+}
 
 .credit {                      /* the laptop model is CC BY 4.0: this has to stay */
   position: fixed;
