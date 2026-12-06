@@ -551,7 +551,7 @@ window.addEventListener('popstate', e => {
 let quality = 1, stale = true;                                 // `stale`: something outside the animations needs a redraw
 function resize() {
   view.w = innerWidth; view.h = innerHeight;
-  const ratio = Math.min(devicePixelRatio, 1.5) * quality;
+  const ratio = Math.min(devicePixelRatio, LIGHT ? 1.25 : 1.5) * quality;
   renderer.setPixelRatio(ratio);
   renderer.setSize(view.w, view.h, false);
   room.resize();
@@ -621,7 +621,8 @@ function draw(dt) {
 /* ================================================================== get everything ready, then start */
 /** Compiles every shader and uploads every texture, so that nothing has to wait for them later. */
 async function warmUp() {
-  await Promise.all([room.compile(photoCam), compile(photoCam), detail.prepare()]);
+  // a phone doesn't get the companies' 3D models (a second WebGL context, as much memory again): their pages show a figure of dots instead
+  await Promise.all([room.compile(photoCam), compile(photoCam), LIGHT ? null : detail.prepare()]);
   room.warm(photoCam);
   setMorph(0.5); drawDesk(); setMorph(0);
   picker.warm(photoCam);
