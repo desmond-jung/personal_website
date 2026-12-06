@@ -149,7 +149,7 @@ function paperBlock(side) {
 
 /** `rest`: where it ends up on the table, { x, z, yaw }. */
 export function createBible(env, deskY, rest) {
-  const paper = filmic(new THREE.MeshStandardMaterial({ map: canvasTexture(2048, Math.round(2048 * D / (2 * W)), pages, true, 1024), roughness: 0.82, envMap: env, envMapIntensity: 0.55, side: THREE.DoubleSide }));
+  const paper = filmic(new THREE.MeshStandardMaterial({ map: canvasTexture(LIGHT ? 1024 : 2048, Math.round((LIGHT ? 1024 : 2048) * D / (2 * W)), pages, true), roughness: 0.82, envMap: env, envMapIntensity: 0.55, side: THREE.DoubleSide }));
   const lines = canvasTexture(4, 128, (g, w, h) => { for (let y = 0; y < h; y++) { const k = 150 + ((y * 7919) % 97); g.fillStyle = `rgb(${k},${k},${k})`; g.fillRect(0, y, w, 1); } });
   lines.wrapS = lines.wrapT = THREE.RepeatWrapping;
   const gilt = filmic(new THREE.MeshStandardMaterial({ color: 0xdcb562, metalness: 0.9, roughness: 0.3, roughnessMap: lines, bumpMap: lines, bumpScale: 0.3, envMap: env, envMapIntensity: 1.5, side: THREE.DoubleSide }));

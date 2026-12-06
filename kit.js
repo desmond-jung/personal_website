@@ -71,7 +71,7 @@ export function studio(renderer, light) {
     m.position.copy(at); m.up.copy(along); m.lookAt(0, 0, 0); s.add(m);
   });
   s.add(new THREE.Mesh(new THREE.SphereGeometry(30), new THREE.MeshBasicMaterial({ color: 0x050608, side: THREE.BackSide })));
-  const t = pm.fromScene(s, 0.012).texture;
+  const t = pm.fromScene(s, 0.012, 0.1, 100, { size: LIGHT ? 128 : 256 }).texture;
   pm.dispose();
   return t;
 }

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { canvasTexture } from './kit.js';
+import { LIGHT } from './device.js';
 
 /* What makes the things on the desk look photographed: something worth reflecting, highlights that roll off like
    film instead of clipping, and the soft dark line where an object meets what it stands on. */
@@ -46,7 +47,7 @@ export function deskStudio(renderer) {
   box(v(5.6, 4.8, 0.6), 7, 9, 0.42, 0xffffff, along);
   box(v(-5.5, 1.6, -0.8), 0.6, 2.6, 4.5, 0xe6eeff);
   s.rotation.y = Math.PI;                                      // all of it from where we stand, which is behind the laptop
-  const pm = new THREE.PMREMGenerator(renderer), t = pm.fromScene(s, 0, 0.1, 60).texture;
+  const pm = new THREE.PMREMGenerator(renderer), t = pm.fromScene(s, 0, 0.1, 60, { size: LIGHT ? 128 : 256 }).texture;
   pm.dispose();
   s.traverse(o => { o.geometry?.dispose(); o.material?.dispose(); });
   face.dispose();

@@ -58,7 +58,7 @@ export function createRoom(renderer, gltf, pictures) {
     glow(v(-2.19, 1.31, -0.53), 0.2, 0.2, 0xffd7ae, 14, v(-2.19, 0, -0.53));            // the lamp
     glow(v(-4.6, 5.4, -11), 7.0, 2.4, 0xffd3ac, 3.2, v(0, 0.8, 0));                        // the last of the sun
     scene.add(lamps);
-    const cube = new THREE.WebGLCubeRenderTarget(256, { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
+    const cube = new THREE.WebGLCubeRenderTarget(LIGHT ? 128 : 256, { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
     const eye = new THREE.CubeCamera(0.05, 120, cube), auto = renderer.autoClear;
     eye.position.copy(fromRoom(0.3, 1.1, 0.1));
     renderer.autoClear = true;
@@ -104,8 +104,8 @@ export function createRoom(renderer, gltf, pictures) {
       shine[i] = Math.max(0, sweep - 0.45) * 1.6 + Math.max(0, fine - 0.6) * 0.5;
       height[i] = grain * 0.35 + f * 0.4;
     }
-    for (let k = 0; k < N * N / 900; k++) {                                   // pinholes, a pixel or two across
-      const cx = rnd() * N, cy = rnd() * N, rad = 0.6 + rnd() * rnd() * 2.2;
+    for (let k = 0; k < N * N / 900 * (N / 1024); k++) {                                   // pinholes, a pixel or two across
+      const cx = rnd() * N, cy = rnd() * N, rad = (0.6 + rnd() * rnd() * 2.2) * N / 1024;
       for (let y = Math.floor(cy - rad - 1); y <= cy + rad + 1; y++) for (let x = Math.floor(cx - rad - 1); x <= cx + rad + 1; x++) {
         const d = Math.hypot(x - cx, y - cy); if (d > rad + 0.5) continue;
         const i = ((y + N) % N) * N + (x + N) % N, k2 = Math.min(1, rad + 0.5 - d);

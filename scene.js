@@ -42,7 +42,7 @@ export function createWorld(renderer, gltf, room) {
   reflector.material.uniforms.opacity.value = 0.13;
   reflector.rotation.x = -Math.PI / 2;
   reflector.position.set(mid.x, DESK_Y + 0.0012, mid.z);
-  scene.add(reflector);
+  if (!LIGHT) scene.add(reflector);                            // on a phone it isn't worth drawing everything twice for
 
   // The reflection is drawn in linear colour and the page in sRGB. One material can't be both without being checked
   // all over again on every draw, so the reflection has its own copies.
@@ -167,6 +167,7 @@ export function createWorld(renderer, gltf, room) {
   /** Compiles every material, for the page and for the reflection. */
   function compile(cam) {
     const page = renderer.compileAsync(scene, cam);
+    if (LIGHT) return page;
     renderer.setRenderTarget(reflector.getRenderTarget());
     const mirrored = asReflected(() => renderer.compileAsync(scene, cam));
     renderer.setRenderTarget(null);
@@ -174,7 +175,7 @@ export function createWorld(renderer, gltf, room) {
   }
 
   /** w × h: the size of what's being drawn to, in pixels. */
-  const resize = (w, h) => reflector.getRenderTarget().setSize(Math.round(w * (LIGHT ? 0.5 : 0.8)), Math.round(h * (LIGHT ? 0.5 : 0.8)));
+  const resize = (w, h) => { if (!LIGHT) reflector.getRenderTarget().setSize(Math.round(w * 0.8), Math.round(h * 0.8)); };
 
   return { scene, laptop, laptopBox: allBox, gear, mirror, resize, SW, SH, mountScreen, compile };
 }
